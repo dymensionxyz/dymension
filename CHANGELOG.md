@@ -37,6 +37,10 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ## Unreleased
 
+### Bug Fixes
+
+* (iro) Reject non-finite and out-of-range liquidity allocation flags before constructing a transaction.
+
 ### Features
 
 * (agent) #2219 Add enclave-attested validation verdicts with domain-separated replay protection and validator action-log entries.

@@ -121,6 +121,9 @@ Examples:
 				return err
 			}
 
+			if liquidityPart != liquidityPart || liquidityPart < 0 || liquidityPart > 1 {
+				return errors.New("liquidity-part must be a finite number between 0 and 1")
+			}
 			vestingDuration, err := cmd.Flags().GetDuration(FlagVestingDuration)
 			if err != nil {
 				return err
