@@ -46,8 +46,24 @@ func (m Migrator) Migrate2to3(ctx sdk.Context) error {
 	return m.k.SetParams(ctx, params)
 }
 
-// Migrate3to4 initializes fields added to the agent params at version 4.
+// Migrate3to4 initializes the liveness window (disabled) and backfills every
+// agent's last action height to the upgrade height, so enabling the window
+// later never retroactively makes pre-existing agents stale.
 func (m Migrator) Migrate3to4(ctx sdk.Context) error {
+	params, err := m.k.GetParams(ctx)
+	if err != nil {
+		return err
+	}
+	params.AgentLivenessWindowBlocks = types.DefaultAgentLivenessWindowBlocks
+	if err := m.k.SetParams(ctx, params); err != nil {
+		return err
+	}
+	h := ctx.BlockHeight()
+	return m.k.updateAllAgents(ctx, func(a *types.Agent) { a.LastActionHeight = h })
+}
+
+// Migrate4to5 initializes fields added to the agent params at version 5.
+func (m Migrator) Migrate4to5(ctx sdk.Context) error {
 	params, err := m.k.GetParams(ctx)
 	if err != nil {
 		return err
