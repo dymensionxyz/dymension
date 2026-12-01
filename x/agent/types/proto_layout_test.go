@@ -66,6 +66,10 @@ func TestAgentProtoFieldCompatibility(t *testing.T) {
 				"varint,11,opt,name=agent_liveness_window_blocks,json=agentLivenessWindowBlocks,proto3",
 				reflect.TypeOf(uint64(0)),
 			},
+			"ValidationBountyExpiryBlocks": {
+				"varint,12,opt,name=validation_bounty_expiry_blocks,json=validationBountyExpiryBlocks,proto3",
+				reflect.TypeOf(uint64(0)),
+			},
 		}},
 		{types.ActionLogEntry{}, map[string]fieldContract{
 			"AgentId":     {"bytes,1,opt,name=agent_id,json=agentId,proto3", reflect.TypeOf("")},
@@ -124,7 +128,7 @@ func TestAgentProtoRoundTripCompatibility(t *testing.T) {
 			PolicyRotationDelayBlocks: 99, FeedbackFee: sdk.NewInt64Coin("adym", 34),
 			FeedbackTagMaxBytes:  56,
 			ValidationRequestFee: sdk.NewInt64Coin("adym", 78), ValidationTagMaxBytes: 32, ValidationUriMaxBytes: 512,
-			ValidationMaxResponsesPerRequest: 8,
+			ValidationMaxResponsesPerRequest: 8, ValidationBountyExpiryBlocks: 100,
 		}, &types.Params{}},
 		{&types.ActionLogEntry{
 			AgentId: "agent-1", Seq: 7, Payload: []byte("payload"),
