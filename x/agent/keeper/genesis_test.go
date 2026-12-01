@@ -14,8 +14,10 @@ import (
 func TestGenesis_EscrowAndWindowStateRoundTrip(t *testing.T) {
 	ctx, k, _ := setup(t)
 
+	params := types.DefaultParams()
+	params.AgentLivenessWindowBlocks = 100_800
 	g := types.GenesisState{
-		Params: types.DefaultParams(),
+		Params: params,
 		Agents: []types.Agent{{
 			Id:                     "a1",
 			Owner:                  owner(t),
@@ -26,6 +28,7 @@ func TestGenesis_EscrowAndWindowStateRoundTrip(t *testing.T) {
 			SpendWindowBlocks:      10,
 			SpendWindowStartHeight: 20,
 			SpendWindowSpent:       math.NewInt(400),
+			LastActionHeight:       17,
 			// an unset Int round-trips as zero
 			SpendLimitPerRecipientPerWindow: math.ZeroInt(),
 		}},
@@ -37,6 +40,7 @@ func TestGenesis_EscrowAndWindowStateRoundTrip(t *testing.T) {
 	keeper.InitGenesis(ctx, k, g)
 
 	out := keeper.ExportGenesis(ctx, k)
+	require.Equal(t, g.Params, out.Params)
 	require.Equal(t, g.Agents, out.Agents)
 	require.Equal(t, g.Escrows, out.Escrows)
 
@@ -86,4 +90,31 @@ func TestGenesis_RecipientSpendRoundTripDropsStaleWindows(t *testing.T) {
 	ctx2 = ctx2.WithBlockHeight(25)
 	keeper.InitGenesis(ctx2, k2, *out)
 	require.Equal(t, out.RecipientSpends, keeper.ExportGenesis(ctx2, k2).RecipientSpends)
+}
+
+// A zero-height restart must not reset heartbeat ages: block 1 of the new
+// chain follows the export height, so every agent keeps its elapsed age.
+func TestGenesis_ZeroHeightRebasePreservesHeartbeatAge(t *testing.T) {
+	const exportHeight = 1_000_000
+	ctx, k, _ := setup(t)
+	ctx = ctx.WithBlockHeight(exportHeight)
+	params := types.DefaultParams()
+	params.AgentLivenessWindowBlocks = 100
+	require.NoError(t, k.SetParams(ctx, params))
+	require.NoError(t, k.SetAgent(ctx, types.Agent{Id: "stale", Owner: owner(t), Active: true, LastActionHeight: 900_000}))
+	// age 99: on the old chain it is fresh at exportHeight+1 and stale after
+	require.NoError(t, k.SetAgent(ctx, types.Agent{Id: "edge", Owner: owner(t), Active: true, LastActionHeight: exportHeight - 99}))
+	require.False(t, k.IsAgentFresh(ctx.WithBlockHeight(exportHeight+1), "stale"))
+	require.True(t, k.IsAgentFresh(ctx.WithBlockHeight(exportHeight+1), "edge"))
+	require.False(t, k.IsAgentFresh(ctx.WithBlockHeight(exportHeight+2), "edge"))
+
+	require.NoError(t, k.RebaseLastActionHeights(ctx, exportHeight))
+	g := keeper.ExportGenesis(ctx, k)
+	require.NoError(t, g.Validate())
+
+	restarted, k2, _ := setup(t)
+	keeper.InitGenesis(restarted, k2, *g)
+	require.False(t, k2.IsAgentFresh(restarted.WithBlockHeight(1), "stale"))
+	require.True(t, k2.IsAgentFresh(restarted.WithBlockHeight(1), "edge"))
+	require.False(t, k2.IsAgentFresh(restarted.WithBlockHeight(2), "edge"))
 }
