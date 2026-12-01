@@ -37,6 +37,10 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ## Unreleased
 
+### Bug Fixes
+
+* (iro) Reject non-finite and out-of-range liquidity allocation flags before constructing a transaction.
+
 ### Features
 
 * (agent) #2257 Add a proof-of-liveness heartbeat: with `agent_liveness_window_blocks` set, agent-bound eIBC LPs and validation validators must have posted an attested action within the window (disabled by default).
