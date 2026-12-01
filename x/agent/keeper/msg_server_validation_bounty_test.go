@@ -312,13 +312,13 @@ func (s *ValidationBountyTestSuite) TestGenesisRoundTripsBounty() {
 	s.Require().Equal(uint64(bountyExpiry), p.ValidationBountyExpiryBlocks)
 }
 
-func (s *ValidationBountyTestSuite) TestMigrate3to4_DefaultsBountyExpiry() {
+func (s *ValidationBountyTestSuite) TestMigrate4to5_DefaultsBountyExpiry() {
 	p, err := s.k.GetParams(s.Ctx)
 	s.Require().NoError(err)
 	p.ValidationBountyExpiryBlocks = 0
 	s.Require().NoError(s.k.SetParams(s.Ctx, p))
 
-	s.Require().NoError(keeper.NewMigrator(*s.k).Migrate3to4(s.Ctx))
+	s.Require().NoError(keeper.NewMigrator(*s.k).Migrate4to5(s.Ctx))
 
 	p, err = s.k.GetParams(s.Ctx)
 	s.Require().NoError(err)
