@@ -30,14 +30,15 @@ type Params struct {
 	EpochIdentifier string                      `protobuf:"bytes,1,opt,name=epoch_identifier,json=epochIdentifier,proto3" json:"epoch_identifier,omitempty" yaml:"epoch_identifier"`
 	TimeoutFee      cosmossdk_io_math.LegacyDec `protobuf:"bytes,2,opt,name=timeout_fee,json=timeoutFee,proto3,customtype=cosmossdk.io/math.LegacyDec" json:"timeout_fee" yaml:"timeout_fee"`
 	ErrackFee       cosmossdk_io_math.LegacyDec `protobuf:"bytes,3,opt,name=errack_fee,json=errackFee,proto3,customtype=cosmossdk.io/math.LegacyDec" json:"errack_fee" yaml:"errack_fee"`
-	// reputation_weighting_enabled biases on-demand LP selection toward LPs
-	// bound to higher-reputation x/agent agents. Off keeps uniform selection.
+	// reputation_weighting_enabled makes on-demand LPs funded by the owner of a
+	// higher-reputation x/agent agent more likely to be offered orders first.
+	// Off keeps uniform selection.
 	ReputationWeightingEnabled bool `protobuf:"varint,4,opt,name=reputation_weighting_enabled,json=reputationWeightingEnabled,proto3" json:"reputation_weighting_enabled,omitempty"`
 	// reputation_weight_floor is the base weight every LP gets regardless of
 	// reputation, bounding the edge a high-reputation agent can get.
 	ReputationWeightFloor uint32 `protobuf:"varint,5,opt,name=reputation_weight_floor,json=reputationWeightFloor,proto3" json:"reputation_weight_floor,omitempty"`
-	// reputation_baseline_score is the average score (0..10000) assumed for
-	// unbound LPs and agents without feedback yet.
+	// reputation_baseline_score is the average score (0..10000) assumed for LPs
+	// without an owned agent and for agents without feedback yet.
 	ReputationBaselineScore uint32 `protobuf:"varint,6,opt,name=reputation_baseline_score,json=reputationBaselineScore,proto3" json:"reputation_baseline_score,omitempty"`
 }
 

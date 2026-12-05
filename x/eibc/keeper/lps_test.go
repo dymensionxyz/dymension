@@ -3,6 +3,7 @@ package keeper_test
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"cosmossdk.io/math"
@@ -81,12 +82,18 @@ func (suite *KeeperTestSuite) TestTryFulfillOnDemandEmptyHeaderHashDeterministic
 	suite.Require().Equal(winner, suite.fulfillWinner(301, nil, 42, addrs))
 }
 
+// agentOwner owns every agent registered by setReputation and funds every LP
+// built by lpSet.
+func agentOwner() string {
+	return sdk.AccAddress([]byte("agent-owner_________")).String()
+}
+
 // lpSet builds compatible LP records with ids 1..n, LP i bound to agents[i-1]
-// ("" = unbound).
+// ("" = unbound), all funded by agentOwner.
 func lpSet(agents ...string) []types.OnDemandLPRecord {
 	ret := make([]types.OnDemandLPRecord, len(agents))
 	for i, a := range agents {
-		ret[i] = types.OnDemandLPRecord{Id: uint64(i + 1), Lp: &types.OnDemandLP{AgentId: a}}
+		ret[i] = types.OnDemandLPRecord{Id: uint64(i + 1), Lp: &types.OnDemandLP{AgentId: a, FundsAddr: agentOwner()}}
 	}
 	return ret
 }
@@ -119,7 +126,14 @@ func (suite *KeeperTestSuite) enableReputationWeighting() {
 	suite.App.EIBCKeeper.SetParams(suite.Ctx, p)
 }
 
+// setReputation registers agentID, owned by agentOwner, with the given
+// reputation aggregate.
 func (suite *KeeperTestSuite) setReputation(agentID string, count, scoreSum uint64) {
+	suite.Require().NoError(suite.App.AgentKeeper.SetAgent(suite.Ctx, agenttypes.Agent{
+		Id:     agentID,
+		Owner:  agentOwner(),
+		Active: true,
+	}))
 	suite.Require().NoError(suite.App.AgentKeeper.SetReputation(suite.Ctx, agenttypes.Reputation{
 		AgentId:  agentID,
 		Count:    count,
@@ -192,6 +206,51 @@ func (suite *KeeperTestSuite) TestOrderLPsColdStartIsBaseline() {
 		suite.Require().Equal(want, orderIDs(suite.App.EIBCKeeper, suite.Ctx, lpSet("zero", "", "hi"), seed))
 		suite.Require().Equal(want, orderIDs(suite.App.EIBCKeeper, suite.Ctx, lpSet("", "unknown", "hi"), seed))
 	}
+}
+
+// An agent's score is credited only to LPs funded by the agent's owner. An LP
+// written straight to the store (as records created before this upgrade are)
+// that names someone else's well-rated agent competes at baseline.
+func (suite *KeeperTestSuite) TestOrderLPsReputationOnlyForAgentOwner() {
+	suite.enableReputationWeighting()
+	suite.setReputation("hi", 1, types.MaxReputationScore)
+	k := suite.App.EIBCKeeper
+	stranger := sdk.AccAddress([]byte("unrelated-lp________")).String()
+	for _, lp := range []types.OnDemandLP{
+		{FundsAddr: agentOwner(), AgentId: "hi"},
+		{FundsAddr: stranger, AgentId: "hi"},
+		{FundsAddr: stranger},
+	} {
+		_, err := k.LPs.Create(suite.Ctx, &lp)
+		suite.Require().NoError(err)
+	}
+	stored, err := k.LPs.GetAll(suite.Ctx)
+	suite.Require().NoError(err)
+	lps := make([]types.OnDemandLPRecord, len(stored))
+	for i, lp := range stored {
+		lps[i] = *lp
+	}
+	unbind := func(id uint64) []types.OnDemandLPRecord {
+		ret := make([]types.OnDemandLPRecord, len(lps))
+		for i, lp := range lps {
+			cp := *lp.Lp
+			if lp.Id == id {
+				cp.AgentId = ""
+			}
+			ret[i] = types.OnDemandLPRecord{Id: lp.Id, Lp: &cp}
+		}
+		return ret
+	}
+
+	ownerScored := false
+	for _, seed := range chainSeeds(suite.Ctx, 200) {
+		got := orderIDs(k, suite.Ctx, lps, seed)
+		suite.Require().Equal(orderIDs(k, suite.Ctx, unbind(lps[1].Id), seed), got, "unrelated LP must not get the agent's score")
+		if !slices.Equal(orderIDs(k, suite.Ctx, unbind(lps[0].Id), seed), got) {
+			ownerScored = true
+		}
+	}
+	suite.Require().True(ownerScored, "owner-funded LP must get the agent's score")
 }
 
 // An average above the score scale is clamped to the maximum.

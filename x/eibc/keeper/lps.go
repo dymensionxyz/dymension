@@ -300,12 +300,12 @@ type weightedLP struct {
 // reputationOrder returns lps as a weighted random permutation: each LP draws a
 // uniform key from the consensus seed and is ranked by key/weight ascending, so
 // a heavier LP tends to come first while equal weights give a uniform
-// permutation. Weight is the floor plus the bound agent's average reputation
+// permutation. Weight is the floor plus the owned agent's average reputation
 // score, so every LP keeps a nonzero share and the top edge is bounded.
 func (s LPs) reputationOrder(ctx sdk.Context, lps []types.OnDemandLPRecord, rng uint64, p types.Params) []types.OnDemandLPRecord {
 	ws := make([]weightedLP, len(lps))
 	for i, lp := range lps {
-		weight := uint64(p.ReputationWeightFloor) + s.averageScore(ctx, lp.Lp.AgentId, uint64(p.ReputationBaselineScore))
+		weight := uint64(p.ReputationWeightFloor) + s.averageScore(ctx, lp.Lp, uint64(p.ReputationBaselineScore))
 		ws[i] = weightedLP{
 			lp:     lp,
 			key:    new(big.Int).SetUint64(selectionKey(rng, lp.Id)),
@@ -326,14 +326,21 @@ func (s LPs) reputationOrder(ctx sdk.Context, lps []types.OnDemandLPRecord, rng 
 	return ret
 }
 
-// averageScore is the agent's average reputation score clamped to the x/agent
-// score scale, or baseline when the LP is unbound, the agent keeper is not
-// wired, or the agent has no feedback yet.
-func (s LPs) averageScore(ctx sdk.Context, agentID string, baseline uint64) uint64 {
-	if agentID == "" || s.agents == nil {
+// averageScore is the bound agent's average reputation score clamped to the
+// x/agent score scale. Binding an LP to an agent only checks that the agent
+// exists, so the score is credited only when the LP's funds address is the
+// agent's owner; otherwise anyone could borrow a well-rated agent's
+// reputation. Every other case (unbound, unowned, agent keeper not wired, no
+// feedback yet) gets baseline.
+func (s LPs) averageScore(ctx sdk.Context, lp *types.OnDemandLP, baseline uint64) uint64 {
+	if lp.AgentId == "" || s.agents == nil {
 		return baseline
 	}
-	rep, ok := s.agents.GetReputation(ctx, agentID)
+	agent, ok := s.agents.GetAgent(ctx, lp.AgentId)
+	if !ok || agent.Owner != lp.FundsAddr {
+		return baseline
+	}
+	rep, ok := s.agents.GetReputation(ctx, lp.AgentId)
 	if !ok || rep.Count == 0 {
 		return baseline
 	}
