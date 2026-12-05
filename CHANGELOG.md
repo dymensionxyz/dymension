@@ -39,6 +39,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Features
 
+* (eibc) #2267 Add reputation-weighted on-demand LP selection: with `reputation_weighting_enabled` set, LPs bound to higher-reputation x/agent agents are offered orders first, bounded by `reputation_weight_floor` (disabled by default).
 * (agent) #2257 Add a proof-of-liveness heartbeat: with `agent_liveness_window_blocks` set, agent-bound eIBC LPs and validation validators must have posted an attested action within the window (disabled by default).
 * (agent) #2219 Add enclave-attested validation verdicts with domain-separated replay protection and validator action-log entries.
 

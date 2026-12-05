@@ -23,4 +23,13 @@ message Params {
     (gogoproto.moretags) = "yaml:\"errack_fee\"",
     (gogoproto.nullable) = false
   ];
+  // reputation_weighting_enabled biases on-demand LP selection toward LPs
+  // bound to higher-reputation x/agent agents. Off keeps uniform selection.
+  bool reputation_weighting_enabled = 4;
+  // reputation_weight_floor is the base weight every LP gets regardless of
+  // reputation, bounding the edge a high-reputation agent can get.
+  uint32 reputation_weight_floor = 5;
+  // reputation_baseline_score is the average score (0..10000) assumed for
+  // unbound LPs and agents without feedback yet.
+  uint32 reputation_baseline_score = 6;
 }

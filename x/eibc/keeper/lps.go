@@ -1,10 +1,13 @@
 package keeper
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"math/big"
 	"math/rand/v2"
+	"slices"
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
@@ -245,11 +248,7 @@ func (k Keeper) FulfillByOnDemandLP(ctx sdk.Context, order string, rng uint64) e
 	}
 	// Lock the price/fee to the current height before moving funds and bookkeeping.
 	o.ApplyEffectiveFee(uint64(ctx.BlockHeight())) //nolint:gosec
-	r := rand.New(rand.NewPCG(rng, 0))             //nolint:gosec // This is used for deterministic shuffling in order processing
-	r.Shuffle(len(lps), func(i, j int) {
-		lps[i], lps[j] = lps[j], lps[i]
-	})
-	for _, lp := range lps {
+	for _, lp := range k.orderLPs(ctx, lps, rng) {
 		err := k.fulfillBasic(ctx, o, lp.Lp.MustAddr())
 		if err != nil {
 			if errorsmod.IsOf(err, sdkerrors.ErrInsufficientFunds) {
@@ -276,6 +275,77 @@ func (k Keeper) FulfillByOnDemandLP(ctx sdk.Context, order string, rng uint64) e
 		return nil
 	}
 	return errorsmod.Wrap(gerrc.ErrNotFound, "no compatible lp")
+}
+
+// orderLPs returns the order in which compatible LPs are offered the order;
+// the first that can pay wins.
+func (k Keeper) orderLPs(ctx sdk.Context, lps []types.OnDemandLPRecord, rng uint64) []types.OnDemandLPRecord {
+	params := k.GetParams(ctx)
+	if params.ReputationWeightingEnabled {
+		return k.LPs.reputationOrder(ctx, lps, rng, params)
+	}
+	r := rand.New(rand.NewPCG(rng, 0)) //nolint:gosec // This is used for deterministic shuffling in order processing
+	r.Shuffle(len(lps), func(i, j int) {
+		lps[i], lps[j] = lps[j], lps[i]
+	})
+	return lps
+}
+
+type weightedLP struct {
+	lp     types.OnDemandLPRecord
+	key    *big.Int
+	weight *big.Int
+}
+
+// reputationOrder returns lps as a weighted random permutation: each LP draws a
+// uniform key from the consensus seed and is ranked by key/weight ascending, so
+// a heavier LP tends to come first while equal weights give a uniform
+// permutation. Weight is the floor plus the bound agent's average reputation
+// score, so every LP keeps a nonzero share and the top edge is bounded.
+func (s LPs) reputationOrder(ctx sdk.Context, lps []types.OnDemandLPRecord, rng uint64, p types.Params) []types.OnDemandLPRecord {
+	ws := make([]weightedLP, len(lps))
+	for i, lp := range lps {
+		weight := uint64(p.ReputationWeightFloor) + s.averageScore(ctx, lp.Lp.AgentId, uint64(p.ReputationBaselineScore))
+		ws[i] = weightedLP{
+			lp:     lp,
+			key:    new(big.Int).SetUint64(selectionKey(rng, lp.Id)),
+			weight: new(big.Int).SetUint64(max(weight, 1)),
+		}
+	}
+	slices.SortFunc(ws, func(a, b weightedLP) int {
+		// a.key/a.weight vs b.key/b.weight, cross-multiplied to stay in integers
+		if c := new(big.Int).Mul(a.key, b.weight).Cmp(new(big.Int).Mul(b.key, a.weight)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.lp.Id, b.lp.Id)
+	})
+	ret := make([]types.OnDemandLPRecord, len(ws))
+	for i, w := range ws {
+		ret[i] = w.lp
+	}
+	return ret
+}
+
+// averageScore is the agent's average reputation score clamped to the x/agent
+// score scale, or baseline when the LP is unbound, the agent keeper is not
+// wired, or the agent has no feedback yet.
+func (s LPs) averageScore(ctx sdk.Context, agentID string, baseline uint64) uint64 {
+	if agentID == "" || s.agents == nil {
+		return baseline
+	}
+	rep, ok := s.agents.GetReputation(ctx, agentID)
+	if !ok || rep.Count == 0 {
+		return baseline
+	}
+	return min(rep.ScoreSum/rep.Count, types.MaxReputationScore)
+}
+
+func selectionKey(rng, lpID uint64) uint64 {
+	var buf [16]byte
+	binary.LittleEndian.PutUint64(buf[:8], rng)
+	binary.LittleEndian.PutUint64(buf[8:], lpID)
+	sum := sha256.Sum256(buf[:])
+	return binary.LittleEndian.Uint64(sum[:8])
 }
 
 func (k Keeper) CreateLP(ctx sdk.Context, lp *types.OnDemandLP) (uint64, error) {
