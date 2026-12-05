@@ -1842,6 +1842,20 @@ paths:
                     type: string
                   errack_fee:
                     type: string
+                  reputation_weighting_enabled:
+                    type: boolean
+                    description: >-
+                      reputation_weighting_enabled makes on-demand LPs funded by the owner of a higher-reputation x/agent agent more likely to be offered orders first. Off keeps uniform selection.
+                  reputation_weight_floor:
+                    type: integer
+                    format: int64
+                    description: >-
+                      reputation_weight_floor is the base weight every LP gets regardless of reputation, bounding the edge a high-reputation agent can get.
+                  reputation_baseline_score:
+                    type: integer
+                    format: int64
+                    description: >-
+                      reputation_baseline_score is the average score (0..10000) assumed for LPs without an owned agent and for agents without feedback yet.
             description: >-
               QueryParamsResponse is response type for the Query/Params RPC
               method.
@@ -61749,6 +61763,20 @@ definitions:
         type: string
       errack_fee:
         type: string
+      reputation_weighting_enabled:
+        type: boolean
+        description: >-
+          reputation_weighting_enabled makes on-demand LPs funded by the owner of a higher-reputation x/agent agent more likely to be offered orders first. Off keeps uniform selection.
+      reputation_weight_floor:
+        type: integer
+        format: int64
+        description: >-
+          reputation_weight_floor is the base weight every LP gets regardless of reputation, bounding the edge a high-reputation agent can get.
+      reputation_baseline_score:
+        type: integer
+        format: int64
+        description: >-
+          reputation_baseline_score is the average score (0..10000) assumed for LPs without an owned agent and for agents without feedback yet.
     description: Params defines the parameters for the module.
   dymensionxyz.dymension.eibc.QueryDemandOrdersByStatusResponse:
     type: object
@@ -61989,6 +62017,20 @@ definitions:
             type: string
           errack_fee:
             type: string
+          reputation_weighting_enabled:
+            type: boolean
+            description: >-
+              reputation_weighting_enabled makes on-demand LPs funded by the owner of a higher-reputation x/agent agent more likely to be offered orders first. Off keeps uniform selection.
+          reputation_weight_floor:
+            type: integer
+            format: int64
+            description: >-
+              reputation_weight_floor is the base weight every LP gets regardless of reputation, bounding the edge a high-reputation agent can get.
+          reputation_baseline_score:
+            type: integer
+            format: int64
+            description: >-
+              reputation_baseline_score is the average score (0..10000) assumed for LPs without an owned agent and for agents without feedback yet.
     description: QueryParamsResponse is response type for the Query/Params RPC method.
   dymensionxyz.dymension.dymns.AliasesOfChainId:
     type: object
