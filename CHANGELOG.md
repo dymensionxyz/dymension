@@ -1,7 +1,7 @@
 # Changelog
 ## [Unreleased]
 
-# [](https://github.com/dymensionxyz/dymension/compare/v4.0.0-rc06...v) (2026-12-01)
+# [](https://github.com/dymensionxyz/dymension/compare/v4.0.0-rc06...v) (2026-12-09)
 
 
 ### Bug Fixes
@@ -16,6 +16,7 @@
 * **forward:** support budget-relative Hyperlane amounts ([#2216](https://github.com/dymensionxyz/dymension/issues/2216)) ([8497b49](https://github.com/dymensionxyz/dymension/commit/8497b49ee2702799b3b8d3bc8a42898069757f98))
 * **rollapp:** handle missing revision heights ([#2210](https://github.com/dymensionxyz/dymension/issues/2210)) ([62a492a](https://github.com/dymensionxyz/dymension/commit/62a492a31e55245a1e47bc7827b0b79919869932))
 * **rollapp:** validate fraud proposal fields ([#2208](https://github.com/dymensionxyz/dymension/issues/2208)) ([5daa024](https://github.com/dymensionxyz/dymension/commit/5daa024d8d0aa58d880b20a6a1a29f31e1e27605))
+* **security:** port v4.0.3 cometbft and CheckTx fixes to main ([#2269](https://github.com/dymensionxyz/dymension/issues/2269)) ([cc473d1](https://github.com/dymensionxyz/dymension/commit/cc473d190292b8f1e47804db8b6d2b81596cc83f))
 * **sponsorship:** adopt gerrc error taxonomy ([#2209](https://github.com/dymensionxyz/dymension/issues/2209)) ([0272de9](https://github.com/dymensionxyz/dymension/commit/0272de98140fb2354ea30723b156d81ff4d0dc53))
 
 
