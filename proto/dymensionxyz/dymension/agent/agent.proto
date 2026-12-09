@@ -37,6 +37,9 @@ message Params {
   // an attested action and still act (match eIBC orders, serve as a
   // validator). Zero disables the requirement.
   uint64 agent_liveness_window_blocks = 11;
+  // validation_bounty_expiry_blocks is how long, in blocks after the request,
+  // the validator has to claim a bounty before the requester may reclaim it.
+  uint64 validation_bounty_expiry_blocks = 12;
 }
 
 // Agent is a registered agent whose actions are attested by a TEE. Its action

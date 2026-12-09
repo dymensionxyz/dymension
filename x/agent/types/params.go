@@ -31,6 +31,9 @@ const DefaultValidationMaxResponsesPerRequest = 8
 // Governance can enable it, e.g. 100_800 blocks (~7 days at 6s blocks).
 const DefaultAgentLivenessWindowBlocks = 0
 
+// DefaultValidationBountyExpiryBlocks is ~7 days at 6s blocks.
+const DefaultValidationBountyExpiryBlocks = 100_800
+
 func DefaultParams() Params {
 	return Params{
 		AgentRegistrationFee:             commontypes.DYMCoin,
@@ -44,6 +47,7 @@ func DefaultParams() Params {
 		SpendRecipientAllowlistMax:       DefaultSpendRecipientAllowlistMax,
 		ValidationMaxResponsesPerRequest: DefaultValidationMaxResponsesPerRequest,
 		AgentLivenessWindowBlocks:        DefaultAgentLivenessWindowBlocks,
+		ValidationBountyExpiryBlocks:     DefaultValidationBountyExpiryBlocks,
 	}
 }
 
@@ -74,6 +78,9 @@ func (p Params) Validate() error {
 	}
 	if p.ValidationUriMaxBytes == 0 {
 		return fmt.Errorf("validation uri max bytes must be positive")
+	}
+	if p.ValidationBountyExpiryBlocks == 0 {
+		return fmt.Errorf("validation bounty expiry blocks must be positive")
 	}
 	return nil
 }
