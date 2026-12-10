@@ -29,7 +29,9 @@ import (
 	"github.com/dymensionxyz/dymension/v3/app/upgrades"
 	denommetadatamoduleclient "github.com/dymensionxyz/dymension/v3/x/denommetadata/client"
 
+	"github.com/dymensionxyz/dymension/v3/app/recoverylock"
 	v5 "github.com/dymensionxyz/dymension/v3/app/upgrades/v5"
+	v6 "github.com/dymensionxyz/dymension/v3/app/upgrades/v6"
 
 	"cosmossdk.io/log"
 	dbm "github.com/cosmos/cosmos-db"
@@ -86,7 +88,7 @@ var (
 	DefaultNodeHome string
 
 	// Upgrades contains the upgrade handlers for the application
-	Upgrades = []upgrades.Upgrade{v5.Upgrade}
+	Upgrades = []upgrades.Upgrade{v5.Upgrade, v6.Upgrade}
 )
 
 func init() {
@@ -215,7 +217,7 @@ func New(
 
 	app.mm.RegisterInvariants(app.CrisisKeeper)
 
-	app.configurator = module.NewConfigurator(app.appCodec, app.MsgServiceRouter(), app.GRPCQueryRouter())
+	app.configurator = module.NewConfigurator(app.appCodec, recoverylock.MsgServer{Server: app.MsgServiceRouter(), Lock: app.recoveryLock}, app.GRPCQueryRouter())
 	err := app.mm.RegisterServices(app.configurator)
 	if err != nil {
 		panic(fmt.Errorf("failed to register services: %w", err))
@@ -254,6 +256,8 @@ func New(
 	/* ---------------------------- set ante handler ---------------------------- */
 	maxGasWanted := cast.ToUint64(appOpts.Get(flags.EVMMaxTxGasWanted))
 	anteHandler, err := ante.NewAnteHandler(ante.HandlerOptions{
+		RecoveryCosmos:         recoverylock.AnteFunc(app.recoveryLock.CosmosAnte),
+		RecoveryEthereum:       recoverylock.AnteFunc(app.recoveryLock.EthereumAnte),
 		AccountKeeper:          app.AccountKeeper,
 		BankKeeper:             app.BankKeeper,
 		ExtensionOptionChecker: nil, // reject all extension options as default
@@ -438,7 +442,9 @@ func (app *App) RegisterNodeService(clientCtx client.Context, cfg config.Config)
 
 func (app *App) setupUpgradeHandlers() {
 	for _, u := range Upgrades {
-		app.setupUpgradeHandler(u)
+		if u.Name != v6.UpgradeName || app.ChainID() == recoverylock.ChainID {
+			app.setupUpgradeHandler(u)
+		}
 	}
 }
 
