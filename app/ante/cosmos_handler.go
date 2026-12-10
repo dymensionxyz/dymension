@@ -33,6 +33,7 @@ func newCosmosAnteHandler(options HandlerOptions) sdk.AnteHandler {
 				sdk.MsgTypeURL(&ibcclienttypes.MsgSubmitMisbehaviour{}))), // blocked to avoid skipping our validation logic in lightclient ante handler
 
 		// Use Mempool Fee TransferEnabledDecorator from our txfees module instead of default one from auth
+		options.RecoveryCosmos,
 		mempoolFeeDecorator,
 		deductFeeDecorator,
 

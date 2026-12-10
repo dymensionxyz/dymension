@@ -5,6 +5,7 @@ import (
 	txsigning "cosmossdk.io/x/tx/signing"
 	"github.com/cosmos/cosmos-sdk/x/auth/ante"
 	ibckeeper "github.com/cosmos/ibc-go/v8/modules/core/keeper"
+	"github.com/dymensionxyz/dymension/v3/app/recoverylock"
 	ethante "github.com/evmos/ethermint/app/ante"
 
 	lightclientkeeper "github.com/dymensionxyz/dymension/v3/x/lightclient/keeper"
@@ -22,6 +23,8 @@ import (
 const maxInnerDepth = 6
 
 type HandlerOptions struct {
+	RecoveryCosmos         recoverylock.AnteFunc
+	RecoveryEthereum       recoverylock.AnteFunc
 	ExtensionOptionChecker ante.ExtensionOptionChecker
 	FeegrantKeeper         FeegrantKeeper
 	SignModeHandler        *txsigning.HandlerMap
