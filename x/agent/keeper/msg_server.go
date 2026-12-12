@@ -43,11 +43,20 @@ func (k msgServer) loadAttestingAgent(ctx sdk.Context, agentID string) (types.Ag
 	return agent, nil
 }
 
-// appendAttested writes the action log entry for payload at the agent's
-// current seq, advances the seq and persists the agent. Shared by attested
-// actions, transfers and validation verdicts so all feed the same monotonic
-// log.
+// appendAttested records payload in the action log and persists the agent.
+// Shared by attested actions, transfers and validation verdicts so all feed
+// the same monotonic log.
 func (k msgServer) appendAttested(ctx sdk.Context, agent *types.Agent, payload, payloadHash []byte) error {
+	if err := k.recordAttested(ctx, agent, payload, payloadHash); err != nil {
+		return err
+	}
+	return k.persistAgent(ctx, *agent)
+}
+
+// recordAttested writes the action log entry for payload at the agent's
+// current seq and advances the seq in memory only; the caller persists the
+// agent.
+func (k msgServer) recordAttested(ctx sdk.Context, agent *types.Agent, payload, payloadHash []byte) error {
 	entry := types.ActionLogEntry{
 		AgentId:     agent.Id,
 		Seq:         agent.ActionSeq,
@@ -62,7 +71,11 @@ func (k msgServer) appendAttested(ctx sdk.Context, agent *types.Agent, payload, 
 
 	agent.ActionSeq++
 	agent.LastActionHeight = ctx.BlockHeight()
-	if err := k.SetAgent(ctx, *agent); err != nil {
+	return nil
+}
+
+func (k msgServer) persistAgent(ctx sdk.Context, agent types.Agent) error {
+	if err := k.SetAgent(ctx, agent); err != nil {
 		return errorsmod.Wrap(err, "set agent")
 	}
 	return nil
@@ -145,6 +158,9 @@ func (k msgServer) SubmitAttestedTransfer(goCtx context.Context, msg *types.MsgS
 	if err != nil {
 		return nil, err
 	}
+	if err := k.persistAgent(ctx, agent); err != nil {
+		return nil, err
+	}
 	return &types.MsgSubmitAttestedTransferResponse{Seq: seq}, nil
 }
 
@@ -179,6 +195,9 @@ func (k msgServer) SettleAttestedTransferBatch(goCtx context.Context, msg *types
 			return nil, errorsmod.Wrapf(err, "voucher %d", i)
 		}
 	}
+	if err := k.persistAgent(ctx, agent); err != nil {
+		return nil, err
+	}
 
 	if err := uevent.EmitTypedEvent(ctx, &types.EventAttestedTransferBatch{
 		AgentId:   msg.AgentId,
@@ -193,9 +212,10 @@ func (k msgServer) SettleAttestedTransferBatch(goCtx context.Context, msg *types
 }
 
 // settleOneTransfer verifies and pays one attested transfer at the agent's
-// current seq, then advances the seq and persists the agent. The caller must
-// have loaded agent via loadAttestingAgent. On error, state may be partially
-// written; callers rely on tx rollback.
+// current seq and advances the seq and spend window on agent in memory. The
+// caller must have loaded agent via loadAttestingAgent and persists it, once
+// per message, so a batch writes the agent record a single time. On error,
+// state may be partially written; callers rely on tx rollback.
 func (k msgServer) settleOneTransfer(
 	ctx sdk.Context,
 	agent *types.Agent,
@@ -248,7 +268,7 @@ func (k msgServer) settleOneTransfer(
 
 	agent.RecordSpend(height, amount)
 	payloadHash := sha256.Sum256(payload)
-	if err := k.appendAttested(ctx, agent, payload, payloadHash[:]); err != nil {
+	if err := k.recordAttested(ctx, agent, payload, payloadHash[:]); err != nil {
 		return 0, err
 	}
 

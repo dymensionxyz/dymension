@@ -1,7 +1,10 @@
 package keeper_test
 
 import (
+	"bytes"
+
 	"cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 	"github.com/cosmos/cosmos-sdk/testutil/testdata"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -414,4 +417,87 @@ func (s *EscrowTestSuite) TestMigrate4to5_DefaultsMaxSettleBatchSize() {
 	s.Require().NoError(err)
 	s.Require().Equal(uint64(types.DefaultMaxSettleBatchSize), params.MaxSettleBatchSize)
 	s.Require().NoError(params.Validate())
+}
+
+type cacheMultiStore = storetypes.CacheMultiStore
+
+// countingMultiStore counts Set calls on one key of one store as the keeper
+// issues them, before any cache layer can coalesce repeated writes.
+type countingMultiStore struct {
+	// embedded under an alias so the field does not shadow the
+	// CacheMultiStore() method
+	cacheMultiStore
+	storeKey storetypes.StoreKey
+	key      []byte
+	sets     *int
+}
+
+func (m countingMultiStore) GetKVStore(k storetypes.StoreKey) storetypes.KVStore {
+	st := m.cacheMultiStore.GetKVStore(k)
+	if k != m.storeKey {
+		return st
+	}
+	return countingKVStore{KVStore: st, key: m.key, sets: m.sets}
+}
+
+type countingKVStore struct {
+	storetypes.KVStore
+	key  []byte
+	sets *int
+}
+
+func (s countingKVStore) Set(key, value []byte) {
+	if bytes.Equal(key, s.key) {
+		*s.sets++
+	}
+	s.KVStore.Set(key, value)
+}
+
+// agentWrites runs fn on a child of the test context and counts writes to
+// id's agent record.
+func (s *EscrowTestSuite) agentWrites(id string, fn func(ctx sdk.Context)) int {
+	writes := 0
+	ms := countingMultiStore{
+		cacheMultiStore: s.Ctx.MultiStore().CacheMultiStore(),
+		storeKey:        s.App.GetKVStoreKeys()[types.StoreKey],
+		key:             append(append([]byte{}, types.KeyAgents...), id...),
+		sets:            &writes,
+	}
+	fn(s.Ctx.WithMultiStore(ms))
+	return writes
+}
+
+func (s *EscrowTestSuite) TestSettleBatch_PersistsAgentOncePerMessage() {
+	s.spendingAgent("a1")
+	s.fundEscrow("a1", 1000)
+	_, _, r := testdata.KeyTestPubAddr()
+
+	batch := s.batchMsg("a1", s.voucher("a1", r, 10, 0), s.voucher("a1", r, 20, 1), s.voucher("a1", r, 30, 2))
+	s.Require().Equal(1, s.agentWrites("a1", func(ctx sdk.Context) {
+		res, err := s.msgServer.SettleAttestedTransferBatch(ctx, batch)
+		s.Require().NoError(err)
+		s.Require().Equal(uint64(3), res.Count)
+		// the single write carries the state of the whole batch
+		agent, _ := s.k.GetAgent(ctx, "a1")
+		s.Require().Equal(uint64(3), agent.ActionSeq)
+		s.Require().Equal(math.NewInt(60), agent.SpendWindowSpent)
+		for seq := uint64(0); seq < 3; seq++ {
+			_, found := s.k.GetActionLogEntry(ctx, "a1", seq)
+			s.Require().True(found, "seq %d", seq)
+		}
+	}))
+
+	// the single-message callers still persist the agent
+	s.Require().Equal(1, s.agentWrites("a1", func(ctx sdk.Context) {
+		_, err := s.msgServer.SubmitAttestedTransfer(ctx, s.transferMsg("a1", r, 10, 0))
+		s.Require().NoError(err)
+		agent, _ := s.k.GetAgent(ctx, "a1")
+		s.Require().Equal(uint64(1), agent.ActionSeq)
+	}))
+	s.Require().Equal(1, s.agentWrites("a1", func(ctx sdk.Context) {
+		_, err := s.msgServer.SubmitAttestedAction(ctx, validMsg(s.T(), "a1", []byte("p"), 0))
+		s.Require().NoError(err)
+		agent, _ := s.k.GetAgent(ctx, "a1")
+		s.Require().Equal(uint64(1), agent.ActionSeq)
+	}))
 }
