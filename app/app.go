@@ -136,10 +136,10 @@ func New(
 	encoding := appparams.MakeEncodingConfig()
 	appCodec := encoding.Codec
 	legacyAmino := encoding.Amino
-	txConfig := encoding.TxConfig
+	txConfig := agenttypes.NewSettleBatchBoundedTxConfig(encoding.TxConfig, encoding.InterfaceRegistry)
 	interfaceRegistry := encoding.InterfaceRegistry
 
-	bApp := baseapp.NewBaseApp(appparams.Name, logger, db, agenttypes.NewSettleBatchBoundedTxDecoder(txConfig.TxDecoder()), baseAppOptions...)
+	bApp := baseapp.NewBaseApp(appparams.Name, logger, db, txConfig.TxDecoder(), baseAppOptions...)
 	bApp.SetCommitMultiStoreTracer(traceStore)
 	bApp.SetVersion(version.Version)
 	bApp.SetInterfaceRegistry(interfaceRegistry)
@@ -419,6 +419,10 @@ func (app *App) RegisterAPIRoutes(apiSvr *api.Server, apiConfig config.APIConfig
 
 // RegisterTxService implements the Application.RegisterTxService method.
 func (app *App) RegisterTxService(clientCtx client.Context) {
+	// The server's client context carries the CLI's own TxConfig (rebuilt with
+	// textual sign mode), so the public TxDecode RPC needs the same voucher
+	// ceiling as BaseApp.
+	clientCtx = clientCtx.WithTxConfig(agenttypes.NewSettleBatchBoundedTxConfig(clientCtx.TxConfig, app.interfaceRegistry))
 	authtx.RegisterTxService(app.GRPCQueryRouter(), clientCtx, app.Simulate, app.interfaceRegistry)
 }
 

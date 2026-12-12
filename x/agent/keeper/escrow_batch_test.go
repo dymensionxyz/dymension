@@ -5,8 +5,13 @@ import (
 
 	"cosmossdk.io/math"
 	storetypes "cosmossdk.io/store/types"
+	abci "github.com/cometbft/cometbft/abci/types"
+	sdkclient "github.com/cosmos/cosmos-sdk/client"
+	"github.com/cosmos/cosmos-sdk/codec"
 	"github.com/cosmos/cosmos-sdk/testutil/testdata"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	txtypes "github.com/cosmos/cosmos-sdk/types/tx"
+	authtx "github.com/cosmos/cosmos-sdk/x/auth/tx"
 
 	"github.com/dymensionxyz/dymension/v3/x/agent/keeper"
 	"github.com/dymensionxyz/dymension/v3/x/agent/types"
@@ -502,28 +507,62 @@ func (s *EscrowTestSuite) TestSettleBatch_PersistsAgentOncePerMessage() {
 	}))
 }
 
-// TestSettleBatch_AppTxDecoderEnforcesCeiling pins the app wiring: the
+func (s *EscrowTestSuite) encodeBatchTx(n int) []byte {
+	msg := &types.MsgSettleAttestedTransferBatch{Submitter: "dym1s", AgentId: "a1"}
+	for i := 0; i < n; i++ {
+		msg.Vouchers = append(msg.Vouchers, types.AttestedTransferVoucher{Recipient: "dym1r", Amount: math.NewInt(1), Token: "t"})
+	}
+	b := s.App.TxConfig().NewTxBuilder()
+	s.Require().NoError(b.SetMsgs(msg))
+	bz, err := s.App.TxConfig().TxEncoder()(b.GetTx())
+	s.Require().NoError(err)
+	return bz
+}
+
+// TestSettleBatch_AppTxDecoderEnforcesCeiling pins the BaseApp wiring: the
 // consensus tx decoder rejects an oversized batch before decoding it.
 func (s *EscrowTestSuite) TestSettleBatch_AppTxDecoderEnforcesCeiling() {
-	encode := func(n int) []byte {
-		msg := &types.MsgSettleAttestedTransferBatch{Submitter: "dym1s", AgentId: "a1"}
-		for i := 0; i < n; i++ {
-			msg.Vouchers = append(msg.Vouchers, types.AttestedTransferVoucher{Recipient: "dym1r", Amount: math.NewInt(1), Token: "t"})
-		}
-		b := s.App.TxConfig().NewTxBuilder()
-		s.Require().NoError(b.SetMsgs(msg))
-		bz, err := s.App.TxConfig().TxEncoder()(b.GetTx())
-		s.Require().NoError(err)
-		return bz
-	}
-
-	tx, err := s.App.TxDecode(encode(types.MaxSettleBatchVouchers))
+	tx, err := s.App.TxDecode(s.encodeBatchTx(types.MaxSettleBatchVouchers))
 	s.Require().NoError(err)
 	batch, ok := tx.GetMsgs()[0].(*types.MsgSettleAttestedTransferBatch)
 	s.Require().True(ok)
 	s.Require().Len(batch.Vouchers, types.MaxSettleBatchVouchers)
 
-	tx, err = s.App.TxDecode(encode(types.MaxSettleBatchVouchers + 1))
+	tx, err = s.App.TxDecode(s.encodeBatchTx(types.MaxSettleBatchVouchers + 1))
 	s.Require().ErrorContains(err, "settle batch vouchers exceed 1024")
 	s.Require().Nil(tx)
+}
+
+// TestSettleBatch_TxServiceDecodeEnforcesCeiling pins the public
+// cosmos.tx.v1beta1.Service/TxDecode RPC. The server hands RegisterTxService
+// the CLI's own TxConfig, which is not the app's bounded one, so the test
+// registers the service with a plain config the same way.
+func (s *EscrowTestSuite) TestSettleBatch_TxServiceDecodeEnforcesCeiling() {
+	registry := s.App.InterfaceRegistry()
+	plain := authtx.NewTxConfig(codec.NewProtoCodec(registry), authtx.DefaultSignModes)
+	s.App.RegisterTxService(sdkclient.Context{}.WithTxConfig(plain).WithInterfaceRegistry(registry).WithCodec(s.App.AppCodec()))
+	const path = "/cosmos.tx.v1beta1.Service/TxDecode"
+	handler := s.App.GRPCQueryRouter().Route(path)
+	s.Require().NotNil(handler)
+
+	decode := func(n int) (*txtypes.TxDecodeResponse, error) {
+		req, err := (&txtypes.TxDecodeRequest{TxBytes: s.encodeBatchTx(n)}).Marshal()
+		s.Require().NoError(err)
+		res, err := handler(s.Ctx, &abci.RequestQuery{Path: path, Data: req})
+		if err != nil {
+			return nil, err
+		}
+		var out txtypes.TxDecodeResponse
+		s.Require().NoError(out.Unmarshal(res.Value))
+		return &out, nil
+	}
+
+	res, err := decode(types.MaxSettleBatchVouchers)
+	s.Require().NoError(err)
+	var batch types.MsgSettleAttestedTransferBatch
+	s.Require().NoError(batch.Unmarshal(res.Tx.Body.Messages[0].Value))
+	s.Require().Len(batch.Vouchers, types.MaxSettleBatchVouchers)
+
+	_, err = decode(types.MaxSettleBatchVouchers + 1)
+	s.Require().ErrorContains(err, "settle batch vouchers exceed 1024")
 }

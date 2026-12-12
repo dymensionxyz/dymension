@@ -5,6 +5,7 @@ import (
 
 	"cosmossdk.io/math"
 	"github.com/cosmos/cosmos-sdk/client"
+	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/x/authz"
@@ -23,16 +24,16 @@ func settleBatch(n int) *types.MsgSettleAttestedTransferBatch {
 	return msg
 }
 
-func txConfig() client.TxConfig {
+func encoding() (client.TxConfig, codectypes.InterfaceRegistry) {
 	enc := appparams.MakeEncodingConfig()
 	types.RegisterInterfaces(enc.InterfaceRegistry)
 	authz.RegisterInterfaces(enc.InterfaceRegistry)
-	return enc.TxConfig
+	return enc.TxConfig, enc.InterfaceRegistry
 }
 
 func encodeTx(t *testing.T, msgs ...sdk.Msg) []byte {
 	t.Helper()
-	txConfig := txConfig()
+	txConfig, _ := encoding()
 	b := txConfig.NewTxBuilder()
 	require.NoError(t, b.SetMsgs(msgs...))
 	bz, err := txConfig.TxEncoder()(b.GetTx())
@@ -40,22 +41,32 @@ func encodeTx(t *testing.T, msgs ...sdk.Msg) []byte {
 	return bz
 }
 
-// spyDecoder wraps the real decoder and records how many vouchers it
-// materialized, so a rejected tx can be shown to have decoded none.
-func spyDecoder(materialized *int) sdk.TxDecoder {
-	next := txConfig().TxDecoder()
-	return types.NewSettleBatchBoundedTxDecoder(func(bz []byte) (sdk.Tx, error) {
+// spyTxConfig records how many vouchers its decoder materialized, so a tx the
+// bounded config rejects can be shown to have decoded none.
+type spyTxConfig struct {
+	client.TxConfig
+	materialized *int
+}
+
+func (c spyTxConfig) TxDecoder() sdk.TxDecoder {
+	next := c.TxConfig.TxDecoder()
+	return func(bz []byte) (sdk.Tx, error) {
 		tx, err := next(bz)
 		if err != nil {
 			return nil, err
 		}
 		for _, m := range tx.GetMsgs() {
 			if b, ok := m.(*types.MsgSettleAttestedTransferBatch); ok {
-				*materialized += len(b.Vouchers)
+				*c.materialized += len(b.Vouchers)
 			}
 		}
 		return tx, nil
-	})
+	}
+}
+
+func spyDecoder(materialized *int) sdk.TxDecoder {
+	txConfig, registry := encoding()
+	return types.NewSettleBatchBoundedTxConfig(spyTxConfig{TxConfig: txConfig, materialized: materialized}, registry).TxDecoder()
 }
 
 func TestSettleBatchBoundedTxDecoder(t *testing.T) {

@@ -1,9 +1,7 @@
 package types
 
 import (
-	"strings"
-
-	errorsmod "cosmossdk.io/errors"
+	"github.com/cosmos/cosmos-sdk/client"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
@@ -18,6 +16,11 @@ const (
 	txRawBodyBytesField      = 1
 	anyTypeURLField          = 1
 	anyValueField            = 2
+
+	// ScanRecursionLimit matches the limit the SDK's unknown-field check
+	// (codec/unknownproto) applies to the same bytes, so the scan rejects
+	// nothing that decoding would accept.
+	ScanRecursionLimit = 10_000
 )
 
 // Literal names: gogoproto.MessageName is empty during package var
@@ -28,16 +31,27 @@ const (
 	txBodyName         protoreflect.FullName = "cosmos.tx.v1beta1.TxBody"
 )
 
-// NewSettleBatchBoundedTxDecoder rejects a tx carrying a
-// MsgSettleAttestedTransferBatch with more than MaxSettleBatchVouchers
-// vouchers before next decodes it. The generated Unmarshal materializes every
-// repeated element before ValidateBasic can count them, and a guard inside
-// generated code would not survive regeneration, so the ceiling is enforced on
-// the raw bytes instead.
-func NewSettleBatchBoundedTxDecoder(next sdk.TxDecoder) sdk.TxDecoder {
+// settleBatchBoundedTxConfig is a TxConfig whose binary decoder enforces
+// MaxSettleBatchVouchers before decoding. Generated Unmarshal materializes
+// every repeated element before ValidateBasic can count them, and the SDK
+// unpacks messages through gogo's reflection decoder, which skips any
+// hand-written Unmarshal, so the ceiling is enforced on the raw bytes instead.
+// Every entry point that decodes untrusted tx bytes (BaseApp, the tx gRPC
+// service) must use a config wrapped by NewSettleBatchBoundedTxConfig.
+type settleBatchBoundedTxConfig struct {
+	client.TxConfig
+	registry codectypes.InterfaceRegistry
+}
+
+func NewSettleBatchBoundedTxConfig(cfg client.TxConfig, registry codectypes.InterfaceRegistry) client.TxConfig {
+	return settleBatchBoundedTxConfig{TxConfig: cfg, registry: registry}
+}
+
+func (c settleBatchBoundedTxConfig) TxDecoder() sdk.TxDecoder {
+	next := c.TxConfig.TxDecoder()
 	return func(txBytes []byte) (sdk.Tx, error) {
-		if err := RejectOversizedSettleBatches(txBytes); err != nil {
-			return nil, errorsmod.Wrap(sdkerrors.ErrTxDecode, err.Error())
+		if err := RejectOversizedSettleBatches(c.registry, txBytes); err != nil {
+			return nil, sdkerrors.ErrTxDecode.Wrap(err.Error())
 		}
 		return next(txBytes)
 	}
@@ -46,23 +60,38 @@ func NewSettleBatchBoundedTxDecoder(next sdk.TxDecoder) sdk.TxDecoder {
 // RejectOversizedSettleBatches scans an encoded TxRaw without allocating
 // messages and errors if any MsgSettleAttestedTransferBatch in its body,
 // including ones nested in Any fields of other messages, carries more than
-// MaxSettleBatchVouchers vouchers. Malformed bytes are left to the real
-// decoder to reject.
-func RejectOversizedSettleBatches(txBytes []byte) error {
+// MaxSettleBatchVouchers vouchers, or if nesting exceeds ScanRecursionLimit.
+// Any type URLs resolve only through registry, i.e. accepted types. Other
+// malformed bytes are left to the real decoder to reject.
+func RejectOversizedSettleBatches(registry codectypes.InterfaceRegistry, txBytes []byte) error {
 	body, ok := bytesField(txBytes, txRawBodyBytesField)
 	if !ok {
 		return nil
 	}
-	md, ok := resolveMessage(txBodyName)
+	md, ok := descriptorByName(txBodyName)
 	if !ok {
 		return nil
 	}
-	return scanMessage(md, body, 0)
+	s := scanner{registry: registry}
+	return s.message(md, body, ScanRecursionLimit)
 }
 
-func scanMessage(md protoreflect.MessageDescriptor, b []byte, anyDepth int) error {
+type scanner struct {
+	registry codectypes.InterfaceRegistry
+}
+
+// message scans b as md. budget is the remaining nesting allowance, spent
+// exactly as unknownproto spends it: one per nested non-empty message, with an
+// Any's value counted at the Any's own level.
+func (s scanner) message(md protoreflect.MessageDescriptor, b []byte, budget int) error {
+	if len(b) == 0 {
+		return nil
+	}
+	if budget <= 0 {
+		return gerrc.ErrInvalidArgument.Wrap("tx nesting exceeds recursion limit")
+	}
 	if md.FullName() == anyName {
-		return scanAny(b, anyDepth)
+		return s.any(b, budget)
 	}
 	isBatch := md.FullName() == SettleBatchMsgName
 	vouchers := 0
@@ -96,30 +125,28 @@ func scanMessage(md protoreflect.MessageDescriptor, b []byte, anyDepth int) erro
 		if fd == nil || fd.Kind() != protoreflect.MessageKind {
 			continue
 		}
-		if err := scanMessage(fd.Message(), v, anyDepth); err != nil {
+		if err := s.message(fd.Message(), v, budget-1); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// scanAny descends into an Any's value. Past the SDK's own Any unpacking
-// depth limit the decoder rejects the tx anyway, so scanning stops there.
-func scanAny(b []byte, anyDepth int) error {
-	if anyDepth >= codectypes.MaxUnpackAnyRecursionDepth {
-		return nil
-	}
-	typeURL, okURL := bytesField(b, anyTypeURLField)
-	value, _ := bytesField(b, anyValueField)
-	if !okURL {
-		return nil
-	}
-	url := string(typeURL)
-	md, ok := resolveMessage(protoreflect.FullName(url[strings.LastIndexByte(url, '/')+1:]))
+func (s scanner) any(b []byte, budget int) error {
+	typeURL, ok := bytesField(b, anyTypeURLField)
 	if !ok {
 		return nil
 	}
-	return scanMessage(md, value, anyDepth+1)
+	value, _ := bytesField(b, anyValueField)
+	msg, err := s.registry.Resolve(string(typeURL))
+	if err != nil {
+		return nil
+	}
+	md, ok := descriptorByName(protoreflect.FullName(gogoproto.MessageName(msg)))
+	if !ok {
+		return nil
+	}
+	return s.message(md, value, budget)
 }
 
 // bytesField returns the last occurrence of a length-delimited field, which
@@ -151,7 +178,7 @@ func bytesField(b []byte, field protowire.Number) ([]byte, bool) {
 	return out, found
 }
 
-func resolveMessage(name protoreflect.FullName) (protoreflect.MessageDescriptor, bool) {
+func descriptorByName(name protoreflect.FullName) (protoreflect.MessageDescriptor, bool) {
 	d, err := gogoproto.HybridResolver.FindDescriptorByName(name)
 	if err != nil {
 		return nil, false
