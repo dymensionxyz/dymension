@@ -31,6 +31,9 @@ const DefaultValidationMaxResponsesPerRequest = 8
 // Governance can enable it, e.g. 100_800 blocks (~7 days at 6s blocks).
 const DefaultAgentLivenessWindowBlocks = 0
 
+// DefaultMaxSettleBatchSize bounds the vouchers settled by one batch tx.
+const DefaultMaxSettleBatchSize = 32
+
 func DefaultParams() Params {
 	return Params{
 		AgentRegistrationFee:             commontypes.DYMCoin,
@@ -44,6 +47,7 @@ func DefaultParams() Params {
 		SpendRecipientAllowlistMax:       DefaultSpendRecipientAllowlistMax,
 		ValidationMaxResponsesPerRequest: DefaultValidationMaxResponsesPerRequest,
 		AgentLivenessWindowBlocks:        DefaultAgentLivenessWindowBlocks,
+		MaxSettleBatchSize:               DefaultMaxSettleBatchSize,
 	}
 }
 
@@ -74,6 +78,9 @@ func (p Params) Validate() error {
 	}
 	if p.ValidationUriMaxBytes == 0 {
 		return fmt.Errorf("validation uri max bytes must be positive")
+	}
+	if p.MaxSettleBatchSize == 0 {
+		return fmt.Errorf("max settle batch size must be positive")
 	}
 	return nil
 }

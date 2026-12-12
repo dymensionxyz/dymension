@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"encoding/json"
+	"os"
 	"strconv"
 	"strings"
 
@@ -141,4 +143,59 @@ func newMsgSubmitAttestedTransfer(submitter string, args []string) (*types.MsgSu
 		Memo:      []byte(args[3]),
 		Token:     args[4],
 	}, nil
+}
+
+func CmdSettleAttestedTransferBatch() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "settle-attested-transfer-batch [agent-id] [vouchers-file]",
+		Short: "Settle a contiguous run of enclave-attested transfer vouchers from an agent's escrow",
+		Long: `Settle vouchers attested for the agent's current action seq onward, all or nothing.
+vouchers-file is a JSON array in seq order: [{"recipient":"dym1...","amount":"42","memo":"invoice-7","token":"..."}]`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			clientCtx, err := client.GetClientTxContext(cmd)
+			if err != nil {
+				return err
+			}
+
+			bz, err := os.ReadFile(args[1])
+			if err != nil {
+				return err
+			}
+			msg, err := newMsgSettleAttestedTransferBatch(clientCtx.GetFromAddress().String(), args[0], bz)
+			if err != nil {
+				return err
+			}
+			return tx.GenerateOrBroadcastTxCLI(clientCtx, cmd.Flags(), msg)
+		},
+	}
+
+	flags.AddTxFlagsToCmd(cmd)
+	return cmd
+}
+
+func newMsgSettleAttestedTransferBatch(submitter, agentID string, vouchersJSON []byte) (*types.MsgSettleAttestedTransferBatch, error) {
+	var vouchers []struct {
+		Recipient string `json:"recipient"`
+		Amount    string `json:"amount"`
+		Memo      string `json:"memo"`
+		Token     string `json:"token"`
+	}
+	if err := json.Unmarshal(vouchersJSON, &vouchers); err != nil {
+		return nil, gerrc.ErrInvalidArgument.Wrapf("vouchers file: %s", err)
+	}
+	msg := &types.MsgSettleAttestedTransferBatch{Submitter: submitter, AgentId: agentID}
+	for i, v := range vouchers {
+		amount, ok := math.NewIntFromString(v.Amount)
+		if !ok {
+			return nil, gerrc.ErrInvalidArgument.Wrapf("voucher %d: amount", i)
+		}
+		msg.Vouchers = append(msg.Vouchers, types.AttestedTransferVoucher{
+			Recipient: v.Recipient,
+			Amount:    amount,
+			Memo:      []byte(v.Memo),
+			Token:     v.Token,
+		})
+	}
+	return msg, nil
 }

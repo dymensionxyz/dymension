@@ -16,6 +16,7 @@ func TestGenesis_EscrowAndWindowStateRoundTrip(t *testing.T) {
 
 	params := types.DefaultParams()
 	params.AgentLivenessWindowBlocks = 100_800
+	params.MaxSettleBatchSize = 7
 	g := types.GenesisState{
 		Params: params,
 		Agents: []types.Agent{{

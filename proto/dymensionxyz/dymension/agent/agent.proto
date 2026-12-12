@@ -37,6 +37,9 @@ message Params {
   // an attested action and still act (match eIBC orders, serve as a
   // validator). Zero disables the requirement.
   uint64 agent_liveness_window_blocks = 11;
+  // max_settle_batch_size bounds the vouchers settled by one
+  // MsgSettleAttestedTransferBatch.
+  uint64 max_settle_batch_size = 12;
 }
 
 // Agent is a registered agent whose actions are attested by a TEE. Its action
