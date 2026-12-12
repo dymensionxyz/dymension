@@ -13,7 +13,7 @@ import (
 func TestAttestationTokensUseRawStringJSON(t *testing.T) {
 	// A deliberately unsigned fixture with JWT separators catches accidental base64 decoding.
 	const token = "header.payload.signature"
-	for _, msg := range []proto.Message{&types.MsgSubmitAttestedAction{}, &types.MsgSubmitAttestedTransfer{}, &types.MsgRespondValidationAttested{}} {
+	for _, msg := range []proto.Message{&types.MsgSubmitAttestedAction{}, &types.MsgSubmitAttestedTransfer{}, &types.AttestedTransferVoucher{}, &types.MsgRespondValidationAttested{}} {
 		t.Run(proto.MessageName(msg), func(t *testing.T) {
 			input := `{"token":"` + token + `"}`
 			require.NoError(t, codec.NewProtoCodec(nil).UnmarshalJSON([]byte(input), msg))

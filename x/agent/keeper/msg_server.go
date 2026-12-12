@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
+	"cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/dymensionxyz/gerr-cosmos/gerrc"
 	"github.com/dymensionxyz/sdk-utils/utils/uevent"
@@ -42,11 +43,20 @@ func (k msgServer) loadAttestingAgent(ctx sdk.Context, agentID string) (types.Ag
 	return agent, nil
 }
 
-// appendAttested writes the action log entry for payload at the agent's
-// current seq, advances the seq and persists the agent. Shared by attested
-// actions, transfers and validation verdicts so all feed the same monotonic
-// log.
+// appendAttested records payload in the action log and persists the agent.
+// Shared by attested actions, transfers and validation verdicts so all feed
+// the same monotonic log.
 func (k msgServer) appendAttested(ctx sdk.Context, agent *types.Agent, payload, payloadHash []byte) error {
+	if err := k.recordAttested(ctx, agent, payload, payloadHash); err != nil {
+		return err
+	}
+	return k.persistAgent(ctx, *agent)
+}
+
+// recordAttested writes the action log entry for payload at the agent's
+// current seq and advances the seq in memory only; the caller persists the
+// agent.
+func (k msgServer) recordAttested(ctx sdk.Context, agent *types.Agent, payload, payloadHash []byte) error {
 	entry := types.ActionLogEntry{
 		AgentId:     agent.Id,
 		Seq:         agent.ActionSeq,
@@ -61,7 +71,11 @@ func (k msgServer) appendAttested(ctx sdk.Context, agent *types.Agent, payload, 
 
 	agent.ActionSeq++
 	agent.LastActionHeight = ctx.BlockHeight()
-	if err := k.SetAgent(ctx, *agent); err != nil {
+	return nil
+}
+
+func (k msgServer) persistAgent(ctx sdk.Context, agent types.Agent) error {
+	if err := k.SetAgent(ctx, agent); err != nil {
 		return errorsmod.Wrap(err, "set agent")
 	}
 	return nil
@@ -139,62 +153,133 @@ func (k msgServer) SubmitAttestedTransfer(goCtx context.Context, msg *types.MsgS
 	if err != nil {
 		return nil, err
 	}
-	if !agent.SpendEnabled() {
-		return nil, errorsmod.Wrap(types.ErrSpendingDisabled, msg.AgentId)
+
+	seq, err := k.settleOneTransfer(ctx, &agent, params, msg.Submitter, msg.Recipient, msg.Amount, msg.Memo, msg.Token)
+	if err != nil {
+		return nil, err
 	}
-	if !agent.SpendRecipientAllowed(msg.Recipient) {
-		return nil, errorsmod.Wrap(types.ErrRecipientNotAllowed, msg.Recipient)
+	if err := k.persistAgent(ctx, agent); err != nil {
+		return nil, err
+	}
+	return &types.MsgSubmitAttestedTransferResponse{Seq: seq}, nil
+}
+
+// SettleAttestedTransferBatch settles a contiguous run of vouchers, each
+// verified exactly as a SubmitAttestedTransfer at the agent's then-current
+// seq. A voucher failing anywhere fails the tx, and tx rollback reverts the
+// whole batch, so the shared action_seq is never left half-consumed.
+func (k msgServer) SettleAttestedTransferBatch(goCtx context.Context, msg *types.MsgSettleAttestedTransferBatch) (*types.MsgSettleAttestedTransferBatchResponse, error) {
+	ctx := sdk.UnwrapSDKContext(goCtx)
+
+	if err := msg.ValidateBasic(); err != nil {
+		return nil, errorsmod.Wrap(err, "validate basic")
 	}
 
-	seq := agent.ActionSeq
-	payload := types.AttestedTransferBytes(msg.Recipient, agent.SpendDenom, msg.Amount, msg.Memo)
-	// bound the stored log entry, not just the memo: the payload is what the
-	// log persists
-	if uint64(len(payload)) > params.MaxActionBytes {
-		return nil, gerrc.ErrInvalidArgument.Wrapf("transfer payload exceeds max action bytes: got %d, max %d", len(payload), params.MaxActionBytes)
+	params, err := k.GetParams(ctx)
+	if err != nil {
+		return nil, errorsmod.Wrap(err, "get params")
 	}
-	nonce := types.TransferNonce(msg.AgentId, payload, seq)
-
-	// On any failure the tx rolls back, so no state changes. Replay protection
-	// is structural, as in SubmitAttestedAction: action_seq below advances, so
-	// re-submitting the same transfer re-derives a different nonce.
-	if err := k.verifier.Verify(ctx, agent.Policy, nonce, msg.Token); err != nil {
-		return nil, errorsmod.Wrap(err, "verify attestation")
+	count := uint64(len(msg.Vouchers))
+	if count > params.MaxSettleBatchSize {
+		return nil, gerrc.ErrInvalidArgument.Wrapf("vouchers exceed max settle batch size: got %d, max %d", count, params.MaxSettleBatchSize)
 	}
 
-	height := uint64(ctx.BlockHeight()) //nolint:gosec // block height is never negative
-	if !agent.SpendAllows(height, msg.Amount) {
-		return nil, errorsmod.Wrapf(types.ErrSpendBudgetExceeded, "amount %s, remaining %s", msg.Amount, agent.RemainingWindowBudget(height))
-	}
-
-	payout := sdk.NewCoins(sdk.NewCoin(agent.SpendDenom, msg.Amount))
-	balance, negative := k.GetEscrowBalance(ctx, msg.AgentId).SafeSub(payout...)
-	if negative {
-		return nil, errorsmod.Wrap(types.ErrInsufficientEscrow, payout.String())
-	}
-	if err := k.setEscrowBalance(ctx, msg.AgentId, balance); err != nil {
-		return nil, errorsmod.Wrap(err, "set escrow balance")
-	}
-	recipient := sdk.MustAccAddressFromBech32(msg.Recipient)
-	if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, types.ModuleName, recipient, payout); err != nil {
-		return nil, errorsmod.Wrap(err, "send coins to recipient")
-	}
-
-	agent.RecordSpend(height, msg.Amount)
-	payloadHash := sha256.Sum256(payload)
-	if err := k.appendAttested(ctx, &agent, payload, payloadHash[:]); err != nil {
+	agent, err := k.loadAttestingAgent(ctx, msg.AgentId)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := uevent.EmitTypedEvent(ctx, &types.EventAttestedTransfer{
+	startSeq := agent.ActionSeq
+	for i, v := range msg.Vouchers {
+		if _, err := k.settleOneTransfer(ctx, &agent, params, msg.Submitter, v.Recipient, v.Amount, v.Memo, v.Token); err != nil {
+			return nil, errorsmod.Wrapf(err, "voucher %d", i)
+		}
+	}
+	if err := k.persistAgent(ctx, agent); err != nil {
+		return nil, err
+	}
+
+	if err := uevent.EmitTypedEvent(ctx, &types.EventAttestedTransferBatch{
 		AgentId:   msg.AgentId,
-		Seq:       seq,
-		Recipient: msg.Recipient,
-		Amount:    sdk.NewCoin(agent.SpendDenom, msg.Amount),
+		StartSeq:  startSeq,
+		Count:     count,
 		Submitter: msg.Submitter,
 	}); err != nil {
 		return nil, err
 	}
 
-	return &types.MsgSubmitAttestedTransferResponse{Seq: seq}, nil
+	return &types.MsgSettleAttestedTransferBatchResponse{StartSeq: startSeq, Count: count}, nil
+}
+
+// settleOneTransfer verifies and pays one attested transfer at the agent's
+// current seq and advances the seq and spend window on agent in memory. The
+// caller must have loaded agent via loadAttestingAgent and persists it, once
+// per message, so a batch writes the agent record a single time. On error,
+// state may be partially written; callers rely on tx rollback.
+func (k msgServer) settleOneTransfer(
+	ctx sdk.Context,
+	agent *types.Agent,
+	params types.Params,
+	submitter, recipientAddr string,
+	amount math.Int,
+	memo []byte,
+	token string,
+) (uint64, error) {
+	if !agent.SpendEnabled() {
+		return 0, errorsmod.Wrap(types.ErrSpendingDisabled, agent.Id)
+	}
+	if !agent.SpendRecipientAllowed(recipientAddr) {
+		return 0, errorsmod.Wrap(types.ErrRecipientNotAllowed, recipientAddr)
+	}
+
+	seq := agent.ActionSeq
+	payload := types.AttestedTransferBytes(recipientAddr, agent.SpendDenom, amount, memo)
+	// bound the stored log entry, not just the memo: the payload is what the
+	// log persists
+	if uint64(len(payload)) > params.MaxActionBytes {
+		return 0, gerrc.ErrInvalidArgument.Wrapf("transfer payload exceeds max action bytes: got %d, max %d", len(payload), params.MaxActionBytes)
+	}
+	nonce := types.TransferNonce(agent.Id, payload, seq)
+
+	// Replay protection is structural, as in SubmitAttestedAction: action_seq
+	// below advances, so re-submitting the same transfer re-derives a
+	// different nonce.
+	if err := k.verifier.Verify(ctx, agent.Policy, nonce, token); err != nil {
+		return 0, errorsmod.Wrap(err, "verify attestation")
+	}
+
+	height := uint64(ctx.BlockHeight()) //nolint:gosec // block height is never negative
+	if !agent.SpendAllows(height, amount) {
+		return 0, errorsmod.Wrapf(types.ErrSpendBudgetExceeded, "amount %s, remaining %s", amount, agent.RemainingWindowBudget(height))
+	}
+
+	payout := sdk.NewCoins(sdk.NewCoin(agent.SpendDenom, amount))
+	balance, negative := k.GetEscrowBalance(ctx, agent.Id).SafeSub(payout...)
+	if negative {
+		return 0, errorsmod.Wrap(types.ErrInsufficientEscrow, payout.String())
+	}
+	if err := k.setEscrowBalance(ctx, agent.Id, balance); err != nil {
+		return 0, errorsmod.Wrap(err, "set escrow balance")
+	}
+	recipient := sdk.MustAccAddressFromBech32(recipientAddr)
+	if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, types.ModuleName, recipient, payout); err != nil {
+		return 0, errorsmod.Wrap(err, "send coins to recipient")
+	}
+
+	agent.RecordSpend(height, amount)
+	payloadHash := sha256.Sum256(payload)
+	if err := k.recordAttested(ctx, agent, payload, payloadHash[:]); err != nil {
+		return 0, err
+	}
+
+	if err := uevent.EmitTypedEvent(ctx, &types.EventAttestedTransfer{
+		AgentId:   agent.Id,
+		Seq:       seq,
+		Recipient: recipientAddr,
+		Amount:    sdk.NewCoin(agent.SpendDenom, amount),
+		Submitter: submitter,
+	}); err != nil {
+		return 0, err
+	}
+	return seq, nil
 }

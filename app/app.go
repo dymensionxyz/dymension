@@ -27,6 +27,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/runtime"
 
 	"github.com/dymensionxyz/dymension/v3/app/upgrades"
+	agenttypes "github.com/dymensionxyz/dymension/v3/x/agent/types"
 	denommetadatamoduleclient "github.com/dymensionxyz/dymension/v3/x/denommetadata/client"
 
 	v5 "github.com/dymensionxyz/dymension/v3/app/upgrades/v5"
@@ -135,7 +136,7 @@ func New(
 	encoding := appparams.MakeEncodingConfig()
 	appCodec := encoding.Codec
 	legacyAmino := encoding.Amino
-	txConfig := encoding.TxConfig
+	txConfig := agenttypes.NewSettleBatchBoundedTxConfig(encoding.TxConfig, encoding.InterfaceRegistry)
 	interfaceRegistry := encoding.InterfaceRegistry
 
 	bApp := baseapp.NewBaseApp(appparams.Name, logger, db, txConfig.TxDecoder(), baseAppOptions...)
@@ -418,6 +419,10 @@ func (app *App) RegisterAPIRoutes(apiSvr *api.Server, apiConfig config.APIConfig
 
 // RegisterTxService implements the Application.RegisterTxService method.
 func (app *App) RegisterTxService(clientCtx client.Context) {
+	// The server's client context carries the CLI's own TxConfig (rebuilt with
+	// textual sign mode), so the public TxDecode RPC needs the same voucher
+	// ceiling as BaseApp.
+	clientCtx = clientCtx.WithTxConfig(agenttypes.NewSettleBatchBoundedTxConfig(clientCtx.TxConfig, app.interfaceRegistry))
 	authtx.RegisterTxService(app.GRPCQueryRouter(), clientCtx, app.Simulate, app.interfaceRegistry)
 }
 

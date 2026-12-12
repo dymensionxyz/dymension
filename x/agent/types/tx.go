@@ -1,6 +1,8 @@
 package types
 
 import (
+	errorsmod "cosmossdk.io/errors"
+	"cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/dymensionxyz/gerr-cosmos/gerrc"
 )
@@ -18,6 +20,10 @@ func (m *MsgSubmitAttestedAction) ValidateBasic() error {
 	return nil
 }
 
+// MaxSettleBatchVouchers is an absolute ceiling on a batch's vouchers,
+// independent of params, so decoding and stateless validation stay cheap.
+const MaxSettleBatchVouchers = 1024
+
 func (m *MsgSubmitAttestedTransfer) ValidateBasic() error {
 	if _, err := sdk.AccAddressFromBech32(m.Submitter); err != nil {
 		return gerrc.ErrInvalidArgument.Wrap("submitter")
@@ -25,13 +31,35 @@ func (m *MsgSubmitAttestedTransfer) ValidateBasic() error {
 	if m.AgentId == "" {
 		return gerrc.ErrInvalidArgument.Wrap("agent id is required")
 	}
-	if _, err := sdk.AccAddressFromBech32(m.Recipient); err != nil {
+	return validateTransfer(m.Recipient, m.Amount, m.Token)
+}
+
+func (m *MsgSettleAttestedTransferBatch) ValidateBasic() error {
+	if _, err := sdk.AccAddressFromBech32(m.Submitter); err != nil {
+		return gerrc.ErrInvalidArgument.Wrap("submitter")
+	}
+	if m.AgentId == "" {
+		return gerrc.ErrInvalidArgument.Wrap("agent id is required")
+	}
+	if len(m.Vouchers) == 0 || len(m.Vouchers) > MaxSettleBatchVouchers {
+		return gerrc.ErrInvalidArgument.Wrapf("vouchers: got %d, want 1..%d", len(m.Vouchers), MaxSettleBatchVouchers)
+	}
+	for i, v := range m.Vouchers {
+		if err := validateTransfer(v.Recipient, v.Amount, v.Token); err != nil {
+			return errorsmod.Wrapf(err, "voucher %d", i)
+		}
+	}
+	return nil
+}
+
+func validateTransfer(recipient string, amount math.Int, token string) error {
+	if _, err := sdk.AccAddressFromBech32(recipient); err != nil {
 		return gerrc.ErrInvalidArgument.Wrap("recipient")
 	}
-	if m.Amount.IsNil() || !m.Amount.IsPositive() {
+	if amount.IsNil() || !amount.IsPositive() {
 		return gerrc.ErrInvalidArgument.Wrap("amount must be positive")
 	}
-	if m.Token == "" {
+	if token == "" {
 		return gerrc.ErrInvalidArgument.Wrap("token is required")
 	}
 	return nil

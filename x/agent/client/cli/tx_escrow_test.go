@@ -66,3 +66,42 @@ func TestSubmitAttestedTransferCommand(t *testing.T) {
 		require.ErrorContains(t, err, "amount")
 	})
 }
+
+func TestSettleAttestedTransferBatchCommand(t *testing.T) {
+	t.Run("registered with exact arguments", func(t *testing.T) {
+		cmd, _, err := GetTxCmd().Find([]string{"settle-attested-transfer-batch"})
+		require.NoError(t, err)
+		require.Equal(t, "settle-attested-transfer-batch", cmd.Name())
+		require.NoError(t, cmd.Args(cmd, []string{"agent-1", "vouchers.json"}))
+		require.Error(t, cmd.Args(cmd, []string{"agent-1"}))
+		require.Error(t, cmd.Args(cmd, []string{"agent-1", "vouchers.json", "extra"}))
+	})
+
+	t.Run("constructs message from vouchers file in order", func(t *testing.T) {
+		msg, err := newMsgSettleAttestedTransferBatch("dym1submitter", "agent-1", []byte(`[
+			{"recipient":"dym1a","amount":"42","memo":"invoice-7","token":"tok-0"},
+			{"recipient":"dym1b","amount":"7","memo":"","token":"tok-1"}
+		]`))
+		require.NoError(t, err)
+		require.Equal(t, "dym1submitter", msg.Submitter)
+		require.Equal(t, "agent-1", msg.AgentId)
+		require.Len(t, msg.Vouchers, 2)
+		require.Equal(t, "dym1a", msg.Vouchers[0].Recipient)
+		require.True(t, math.NewInt(42).Equal(msg.Vouchers[0].Amount))
+		require.Equal(t, []byte("invoice-7"), msg.Vouchers[0].Memo)
+		require.Equal(t, "tok-0", msg.Vouchers[0].Token)
+		require.Equal(t, "dym1b", msg.Vouchers[1].Recipient)
+		require.Equal(t, "tok-1", msg.Vouchers[1].Token)
+	})
+
+	t.Run("rejects invalid amount", func(t *testing.T) {
+		_, err := newMsgSettleAttestedTransferBatch("dym1submitter", "agent-1",
+			[]byte(`[{"recipient":"dym1a","amount":"x","memo":"","token":"t"}]`))
+		require.ErrorContains(t, err, "voucher 0: amount")
+	})
+
+	t.Run("rejects malformed file", func(t *testing.T) {
+		_, err := newMsgSettleAttestedTransferBatch("dym1submitter", "agent-1", []byte(`{`))
+		require.ErrorContains(t, err, "vouchers file")
+	})
+}

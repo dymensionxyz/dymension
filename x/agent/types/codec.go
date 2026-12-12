@@ -16,6 +16,7 @@ func RegisterCodec(cdc *codec.LegacyAmino) {
 	cdc.RegisterConcrete(&MsgWithdrawAgentEscrow{}, "agent/WithdrawAgentEscrow", nil)
 	cdc.RegisterConcrete(&MsgUpdateAgentSpendPolicy{}, "agent/UpdateAgentSpendPolicy", nil)
 	cdc.RegisterConcrete(&MsgSubmitAttestedTransfer{}, "agent/SubmitAttestedTransfer", nil)
+	cdc.RegisterConcrete(&MsgSettleAttestedTransferBatch{}, "agent/SettleAttestedTransferBatch", nil)
 	cdc.RegisterConcrete(&MsgRevokePolicy{}, "agent/RevokePolicy", nil)
 	cdc.RegisterConcrete(&MsgUnrevokePolicy{}, "agent/UnrevokePolicy", nil)
 	cdc.RegisterConcrete(&MsgSubmitFeedback{}, "agent/SubmitFeedback", nil)
@@ -35,6 +36,7 @@ func RegisterInterfaces(registry cdctypes.InterfaceRegistry) {
 		&MsgWithdrawAgentEscrow{},
 		&MsgUpdateAgentSpendPolicy{},
 		&MsgSubmitAttestedTransfer{},
+		&MsgSettleAttestedTransferBatch{},
 		&MsgRevokePolicy{},
 		&MsgUnrevokePolicy{},
 		&MsgSubmitFeedback{},
