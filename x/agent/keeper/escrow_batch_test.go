@@ -501,3 +501,29 @@ func (s *EscrowTestSuite) TestSettleBatch_PersistsAgentOncePerMessage() {
 		s.Require().Equal(uint64(1), agent.ActionSeq)
 	}))
 }
+
+// TestSettleBatch_AppTxDecoderEnforcesCeiling pins the app wiring: the
+// consensus tx decoder rejects an oversized batch before decoding it.
+func (s *EscrowTestSuite) TestSettleBatch_AppTxDecoderEnforcesCeiling() {
+	encode := func(n int) []byte {
+		msg := &types.MsgSettleAttestedTransferBatch{Submitter: "dym1s", AgentId: "a1"}
+		for i := 0; i < n; i++ {
+			msg.Vouchers = append(msg.Vouchers, types.AttestedTransferVoucher{Recipient: "dym1r", Amount: math.NewInt(1), Token: "t"})
+		}
+		b := s.App.TxConfig().NewTxBuilder()
+		s.Require().NoError(b.SetMsgs(msg))
+		bz, err := s.App.TxConfig().TxEncoder()(b.GetTx())
+		s.Require().NoError(err)
+		return bz
+	}
+
+	tx, err := s.App.TxDecode(encode(types.MaxSettleBatchVouchers))
+	s.Require().NoError(err)
+	batch, ok := tx.GetMsgs()[0].(*types.MsgSettleAttestedTransferBatch)
+	s.Require().True(ok)
+	s.Require().Len(batch.Vouchers, types.MaxSettleBatchVouchers)
+
+	tx, err = s.App.TxDecode(encode(types.MaxSettleBatchVouchers + 1))
+	s.Require().ErrorContains(err, "settle batch vouchers exceed 1024")
+	s.Require().Nil(tx)
+}

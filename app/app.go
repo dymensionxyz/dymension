@@ -27,6 +27,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/runtime"
 
 	"github.com/dymensionxyz/dymension/v3/app/upgrades"
+	agenttypes "github.com/dymensionxyz/dymension/v3/x/agent/types"
 	denommetadatamoduleclient "github.com/dymensionxyz/dymension/v3/x/denommetadata/client"
 
 	v5 "github.com/dymensionxyz/dymension/v3/app/upgrades/v5"
@@ -138,7 +139,7 @@ func New(
 	txConfig := encoding.TxConfig
 	interfaceRegistry := encoding.InterfaceRegistry
 
-	bApp := baseapp.NewBaseApp(appparams.Name, logger, db, txConfig.TxDecoder(), baseAppOptions...)
+	bApp := baseapp.NewBaseApp(appparams.Name, logger, db, agenttypes.NewSettleBatchBoundedTxDecoder(txConfig.TxDecoder()), baseAppOptions...)
 	bApp.SetCommitMultiStoreTracer(traceStore)
 	bApp.SetVersion(version.Version)
 	bApp.SetInterfaceRegistry(interfaceRegistry)
