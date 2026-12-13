@@ -36,6 +36,9 @@ const DefaultAgentLivenessWindowBlocks = 0
 // deadline; enclaves are expected to sign far tighter ones.
 const DefaultMaxTransferDeadlineHorizonBlocks = 7200
 
+// DefaultMaxSettleBatchSize bounds the vouchers settled by one batch tx.
+const DefaultMaxSettleBatchSize = 32
+
 func DefaultParams() Params {
 	return Params{
 		AgentRegistrationFee:             commontypes.DYMCoin,
@@ -50,6 +53,7 @@ func DefaultParams() Params {
 		ValidationMaxResponsesPerRequest: DefaultValidationMaxResponsesPerRequest,
 		AgentLivenessWindowBlocks:        DefaultAgentLivenessWindowBlocks,
 		MaxTransferDeadlineHorizonBlocks: DefaultMaxTransferDeadlineHorizonBlocks,
+		MaxSettleBatchSize:               DefaultMaxSettleBatchSize,
 	}
 }
 
@@ -83,6 +87,9 @@ func (p Params) Validate() error {
 	}
 	if p.MaxTransferDeadlineHorizonBlocks == 0 {
 		return fmt.Errorf("max transfer deadline horizon blocks must be positive")
+	}
+	if p.MaxSettleBatchSize == 0 {
+		return fmt.Errorf("max settle batch size must be positive")
 	}
 	return nil
 }

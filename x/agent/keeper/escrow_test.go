@@ -938,3 +938,31 @@ func (s *EscrowTestSuite) TestUpdateSpendPolicy_AgentIDWithNUL() {
 		types.NewMsgUpdateAgentSpendPolicy(owner.String(), id, "", math.ZeroInt(), 0))
 	s.Require().NoError(err, "disable spending")
 }
+
+// Vouchers in one batch accumulate against the same per-recipient window, and
+// a voucher over the cap rolls back the whole batch.
+func (s *EscrowTestSuite) TestSettleBatch_RecipientCapAccumulatesAcrossVouchers() {
+	_, _, capped := testdata.KeyTestPubAddr()
+	_, _, other := testdata.KeyTestPubAddr()
+	s.cappedAgent("a1", 400, capped, other)
+
+	_, err := s.settleBatchTx(s.batchMsg("a1",
+		s.voucher("a1", capped, 300, 0),
+		s.voucher("a1", other, 100, 1),
+		s.voucher("a1", capped, 200, 2),
+	))
+	s.Require().ErrorIs(err, types.ErrRecipientBudgetExceeded)
+	s.Require().True(s.balance(capped).IsZero())
+	s.Require().True(s.balance(other).IsZero())
+
+	_, err = s.settleBatchTx(s.batchMsg("a1",
+		s.voucher("a1", capped, 300, 0),
+		s.voucher("a1", capped, 100, 1),
+		s.voucher("a1", other, 400, 2),
+	))
+	s.Require().NoError(err)
+	s.Require().Equal(math.NewInt(400), s.balance(capped))
+	s.Require().Equal(math.NewInt(400), s.balance(other))
+	_, err = s.msgServer.SubmitAttestedTransfer(s.Ctx, s.transferMsg("a1", capped, 1, 3))
+	s.Require().ErrorIs(err, types.ErrRecipientBudgetExceeded)
+}
