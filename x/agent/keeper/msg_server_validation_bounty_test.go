@@ -396,3 +396,50 @@ func (s *ValidationBountyTestSuite) TestZeroHeightExportPreservesBountyWindow() 
 		s.requireInt(math.NewInt(bountyAmount), s.requesterBalance())
 	})
 }
+
+// Agent ledgers alone are fully backed here, but an open bounty is a further
+// obligation: reclaiming it would leave the ledgers underfunded.
+func (s *ValidationBountyTestSuite) TestEscrowSolvencyCountsOpenBounties() {
+	g := keeper.ExportGenesis(s.Ctx, s.k)
+	g.Escrows = []types.AgentEscrow{{AgentId: "validator", Balance: sdk.NewCoins(sdk.NewInt64Coin(bountyDenom, 100))}}
+	g.ValidationRequests = []types.ValidationRequest{{RequestHash: s.hash, Requester: s.requester.String(), ValidatorId: "validator", AgentId: "subject", Height: bountyReqStart, Bounty: sdk.NewInt64Coin(bountyDenom, 50)}}
+	s.Require().NoError(g.Validate())
+	keeper.InitGenesis(s.Ctx, s.k, *g)
+	s.FundModuleAcc(types.ModuleName, sdk.NewCoins(sdk.NewInt64Coin(bountyDenom, 100)))
+	s.Require().ErrorContains(keeper.InvariantEscrowSolvency(*s.k)(s.Ctx), "escrow obligations exceed module account balance")
+
+	s.FundModuleAcc(types.ModuleName, sdk.NewCoins(sdk.NewInt64Coin(bountyDenom, 50)))
+	s.Require().NoError(keeper.InvariantEscrowSolvency(*s.k)(s.Ctx))
+}
+
+// requireExactlyBacked asserts the invariant passes now and breaks as soon as
+// one coin leaves the module account, so each obligation is counted exactly
+// once: an omitted one would survive the removal, a doubled one fail now.
+func (s *ValidationBountyTestSuite) requireExactlyBacked() {
+	s.T().Helper()
+	s.Require().NoError(keeper.InvariantEscrowSolvency(*s.k)(s.Ctx))
+	short, _ := s.Ctx.CacheContext()
+	_, _, sink := testdata.KeyTestPubAddr()
+	s.Require().NoError(s.App.BankKeeper.SendCoinsFromModuleToAccount(short, types.ModuleName, sink, sdk.NewCoins(sdk.NewInt64Coin(bountyDenom, 1))))
+	s.Require().Error(keeper.InvariantEscrowSolvency(*s.k)(short))
+}
+
+// Exactly backed open, claimed, expired-unreclaimed and refunded bounties all
+// pass, each counted once.
+func (s *ValidationBountyTestSuite) TestEscrowSolvencyBackedBountyStates() {
+	s.Require().NoError(s.request(s.bounty()))
+	s.requireInt(math.NewInt(bountyAmount), s.moduleBalance())
+	s.requireExactlyBacked() // open
+
+	s.Require().NoError(s.respondAttested())
+	s.requireExactlyBacked() // claimed into the validator ledger
+
+	s.hash = bytes.Repeat([]byte{2}, 32)
+	s.Require().NoError(s.request(s.bounty()))
+	s.Ctx = s.Ctx.WithBlockHeight(bountyReqStart + bountyExpiry)
+	s.requireExactlyBacked() // claimed plus expired awaiting reclaim
+
+	s.Require().NoError(s.reclaim(s.requester.String()))
+	s.requireInt(math.NewInt(bountyAmount), s.moduleBalance())
+	s.requireExactlyBacked() // refunded
+}

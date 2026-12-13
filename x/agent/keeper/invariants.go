@@ -49,8 +49,11 @@ func AllInvariants(k Keeper) sdk.Invariant {
 }
 
 // InvariantEscrowSolvency checks that the agent module account holds at least
-// the sum of all per-agent escrow ledger balances, and that no ledger entry is
-// invalid or empty (runtime removes zero balances).
+// what it owes: every per-agent escrow ledger balance plus every unsettled
+// validation bounty, including expired ones awaiting reclaim. A claimed bounty
+// is already counted in its validator's ledger and a refunded one is owed to
+// nobody. It also checks that no ledger entry is invalid or empty (runtime
+// removes zero balances).
 func InvariantEscrowSolvency(k Keeper) uinv.Func {
 	return uinv.AnyErrorIsBreaking(func(ctx sdk.Context) error {
 		total := sdk.NewCoins()
@@ -72,10 +75,18 @@ func InvariantEscrowSolvency(k Keeper) uinv.Func {
 		if len(errs) > 0 {
 			return fmt.Errorf("escrow ledger: %v", errs)
 		}
+		if err := k.validationRequests.Walk(ctx, nil, func(_ []byte, req types.ValidationRequest) (bool, error) {
+			if types.HasBounty(req.Bounty) && !req.BountyClaimed {
+				total = total.Add(req.Bounty)
+			}
+			return false, nil
+		}); err != nil {
+			return err
+		}
 
 		moduleBalance := k.bankKeeper.GetAllBalances(ctx, authtypes.NewModuleAddress(types.ModuleName))
 		if !total.IsAllLTE(moduleBalance) {
-			return fmt.Errorf("escrow ledger exceeds module account balance: ledger %s, module %s", total, moduleBalance)
+			return fmt.Errorf("escrow obligations exceed module account balance: ledgers and open bounties %s, module %s", total, moduleBalance)
 		}
 		return nil
 	})
