@@ -25,6 +25,7 @@ func GetTxCmd() *cobra.Command {
 	cmd.AddCommand(CmdWithdrawAgentEscrow())
 	cmd.AddCommand(CmdUpdateAgentSpendPolicy())
 	cmd.AddCommand(CmdSubmitAttestedTransfer())
+	cmd.AddCommand(CmdSettleAttestedTransferBatch())
 	cmd.AddCommand(CmdRevokePolicy())
 	cmd.AddCommand(CmdUnrevokePolicy())
 	cmd.AddCommand(CmdSubmitFeedback())

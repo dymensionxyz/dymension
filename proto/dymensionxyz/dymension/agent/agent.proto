@@ -40,9 +40,12 @@ message Params {
   // max_transfer_deadline_horizon_blocks bounds how far past the current
   // height an attested transfer's deadline_height may be.
   uint64 max_transfer_deadline_horizon_blocks = 12;
+  // max_settle_batch_size bounds the vouchers settled by one
+  // MsgSettleAttestedTransferBatch.
+  uint64 max_settle_batch_size = 13;
   // validation_bounty_expiry_blocks is how long, in blocks after the request,
   // the validator has to claim a bounty before the requester may reclaim it.
-  uint64 validation_bounty_expiry_blocks = 13;
+  uint64 validation_bounty_expiry_blocks = 14;
 }
 
 // Agent is a registered agent whose actions are attested by a TEE. Its action

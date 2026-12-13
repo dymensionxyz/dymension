@@ -72,8 +72,18 @@ func (m Migrator) Migrate4to5(ctx sdk.Context) error {
 	return m.k.SetParams(ctx, params)
 }
 
-// Migrate5to6 initializes fields added to the agent params at version 6.
+// Migrate5to6 initializes the voucher batch size cap added at version 6.
 func (m Migrator) Migrate5to6(ctx sdk.Context) error {
+	params, err := m.k.GetParams(ctx)
+	if err != nil {
+		return err
+	}
+	params.MaxSettleBatchSize = types.DefaultMaxSettleBatchSize
+	return m.k.SetParams(ctx, params)
+}
+
+// Migrate6to7 initializes fields added to the agent params at version 7.
+func (m Migrator) Migrate6to7(ctx sdk.Context) error {
 	params, err := m.k.GetParams(ctx)
 	if err != nil {
 		return err
