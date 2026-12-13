@@ -24,6 +24,36 @@ func (m *MsgRequestValidation) ValidateBasic() error {
 	if len(m.RequestHash) != 32 {
 		return errorsmod.Wrapf(ErrInvalidValidationHash, "request hash length %d", len(m.RequestHash))
 	}
+	return ValidateBounty(m.Bounty)
+}
+
+// ValidateBounty accepts an unset or zero coin as no bounty and otherwise
+// requires a valid positive coin. Requests and imported genesis share it so
+// state the transaction path rejects can never be imported.
+func ValidateBounty(c sdk.Coin) error {
+	if c.IsNil() || c.IsZero() {
+		return nil
+	}
+	return errorsmod.Wrap(c.Validate(), "bounty")
+}
+
+// HasBounty reports whether a validation bounty is attached; an unset or zero
+// coin means no bounty.
+func HasBounty(c sdk.Coin) bool {
+	return !c.IsNil() && c.IsPositive()
+}
+
+func NewMsgReclaimValidationBounty(requester string, requestHash []byte) *MsgReclaimValidationBounty {
+	return &MsgReclaimValidationBounty{Requester: requester, RequestHash: requestHash}
+}
+
+func (m *MsgReclaimValidationBounty) ValidateBasic() error {
+	if _, err := sdk.AccAddressFromBech32(m.Requester); err != nil {
+		return err
+	}
+	if len(m.RequestHash) != 32 {
+		return errorsmod.Wrapf(ErrInvalidValidationHash, "request hash length %d", len(m.RequestHash))
+	}
 	return nil
 }
 

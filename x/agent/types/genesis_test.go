@@ -97,3 +97,33 @@ func TestGenesisValidate_RuntimeStatesAccepted(t *testing.T) {
 	}
 	require.NoError(t, g.Validate())
 }
+
+// Imported requests follow the same optional-bounty rule as
+// MsgRequestValidation, so genesis cannot hold a bounty the transaction path
+// rejects.
+func TestGenesisValidate_ValidationBounty(t *testing.T) {
+	for name, tc := range map[string]struct {
+		bounty  sdk.Coin
+		claimed bool
+		valid   bool
+	}{
+		"legacy request without bounty": {sdk.Coin{}, false, true},
+		"refunded zero coin":            {sdk.NewInt64Coin("adym", 0), true, true},
+		"open positive bounty":          {sdk.NewInt64Coin("adym", 7), false, true},
+		"negative amount":               {sdk.Coin{Denom: "adym", Amount: math.NewInt(-1)}, false, false},
+		"positive invalid denom":        {sdk.Coin{Denom: "1x", Amount: math.NewInt(7)}, false, false},
+		"positive without denom":        {sdk.Coin{Amount: math.NewInt(7)}, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := types.GenesisState{
+				Params:             types.DefaultParams(),
+				ValidationRequests: []types.ValidationRequest{{RequestHash: make([]byte, 32), Bounty: tc.bounty, BountyClaimed: tc.claimed}},
+			}
+			if tc.valid {
+				require.NoError(t, g.Validate())
+			} else {
+				require.ErrorContains(t, g.Validate(), "bounty")
+			}
+		})
+	}
+}

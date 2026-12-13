@@ -14,6 +14,7 @@ func TestParams_Validate(t *testing.T) {
 	require.Equal(t, uint64(8), types.DefaultParams().ValidationMaxResponsesPerRequest)
 	require.Equal(t, uint64(32), types.DefaultParams().MaxSettleBatchSize)
 	require.Equal(t, uint64(7200), types.DefaultParams().MaxTransferDeadlineHorizonBlocks)
+	require.Equal(t, uint64(100_800), types.DefaultParams().ValidationBountyExpiryBlocks)
 
 	p := types.DefaultParams()
 	p.PolicyRotationDelayBlocks = 0
@@ -34,4 +35,8 @@ func TestParams_Validate(t *testing.T) {
 	p = types.DefaultParams()
 	p.MaxTransferDeadlineHorizonBlocks = 0
 	require.Error(t, p.Validate())
+
+	p = types.DefaultParams()
+	p.ValidationBountyExpiryBlocks = 0
+	require.ErrorContains(t, p.Validate(), "validation bounty expiry blocks must be positive")
 }

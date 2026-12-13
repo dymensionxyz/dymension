@@ -39,6 +39,9 @@ const DefaultMaxTransferDeadlineHorizonBlocks = 7200
 // DefaultMaxSettleBatchSize bounds the vouchers settled by one batch tx.
 const DefaultMaxSettleBatchSize = 32
 
+// DefaultValidationBountyExpiryBlocks is ~7 days at 6s blocks.
+const DefaultValidationBountyExpiryBlocks = 100_800
+
 func DefaultParams() Params {
 	return Params{
 		AgentRegistrationFee:             commontypes.DYMCoin,
@@ -54,6 +57,7 @@ func DefaultParams() Params {
 		AgentLivenessWindowBlocks:        DefaultAgentLivenessWindowBlocks,
 		MaxTransferDeadlineHorizonBlocks: DefaultMaxTransferDeadlineHorizonBlocks,
 		MaxSettleBatchSize:               DefaultMaxSettleBatchSize,
+		ValidationBountyExpiryBlocks:     DefaultValidationBountyExpiryBlocks,
 	}
 }
 
@@ -90,6 +94,9 @@ func (p Params) Validate() error {
 	}
 	if p.MaxSettleBatchSize == 0 {
 		return fmt.Errorf("max settle batch size must be positive")
+	}
+	if p.ValidationBountyExpiryBlocks == 0 {
+		return fmt.Errorf("validation bounty expiry blocks must be positive")
 	}
 	return nil
 }

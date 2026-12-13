@@ -81,3 +81,13 @@ func (m Migrator) Migrate5to6(ctx sdk.Context) error {
 	params.MaxSettleBatchSize = types.DefaultMaxSettleBatchSize
 	return m.k.SetParams(ctx, params)
 }
+
+// Migrate6to7 initializes fields added to the agent params at version 7.
+func (m Migrator) Migrate6to7(ctx sdk.Context) error {
+	params, err := m.k.GetParams(ctx)
+	if err != nil {
+		return err
+	}
+	params.ValidationBountyExpiryBlocks = types.DefaultValidationBountyExpiryBlocks
+	return m.k.SetParams(ctx, params)
+}
