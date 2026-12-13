@@ -23,3 +23,12 @@ message EventRespondValidation {
   // Valid only when attested is true; identifies the validator's log entry.
   uint64 action_seq = 7;
 }
+
+// EventAttestedTransferBatch summarizes a settled voucher batch; each voucher
+// also emits its own EventAttestedTransfer.
+message EventAttestedTransferBatch {
+  string agent_id = 1;
+  uint64 start_seq = 2;
+  uint64 count = 3;
+  string submitter = 4;
+}
