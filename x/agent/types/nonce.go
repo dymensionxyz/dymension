@@ -69,6 +69,9 @@ func attestNonce(domain byte, agentID string, payload []byte, actionSeq uint64) 
 // NUL-separated: 0x00 cannot appear in a bech32 address, a denom or a decimal
 // string. The deadline is fixed-width and sits before the terminal memo, so
 // the encoding stays unambiguous even though the memo may hold any bytes.
+// TransferDeadlineBytes is the width of the deadline in AttestedTransferBytes.
+const TransferDeadlineBytes = 8
+
 func AttestedTransferBytes(recipient, spendDenom string, amount math.Int, deadlineHeight uint64, memo []byte) []byte {
 	buf := make([]byte, 0, len(recipient)+len(spendDenom)+len(memo)+32)
 	buf = append(buf, recipient...)

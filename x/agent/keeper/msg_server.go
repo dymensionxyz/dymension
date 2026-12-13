@@ -159,10 +159,11 @@ func (k msgServer) SubmitAttestedTransfer(goCtx context.Context, msg *types.MsgS
 
 	seq := agent.ActionSeq
 	payload := types.AttestedTransferBytes(msg.Recipient, agent.SpendDenom, msg.Amount, msg.DeadlineHeight, msg.Memo)
-	// bound the stored log entry, not just the memo: the payload is what the
-	// log persists
-	if uint64(len(payload)) > params.MaxActionBytes {
-		return nil, gerrc.ErrInvalidArgument.Wrapf("transfer payload exceeds max action bytes: got %d, max %d", len(payload), params.MaxActionBytes)
+	// Bound the stored log entry, not just the memo: the payload is what the
+	// log persists. The mandatory deadline is not counted, so it does not eat
+	// into the memo capacity transfers had before deadlines existed.
+	if size := len(payload) - types.TransferDeadlineBytes; uint64(size) > params.MaxActionBytes { //nolint:gosec // payload always holds the deadline, so size is never negative
+		return nil, gerrc.ErrInvalidArgument.Wrapf("transfer payload exceeds max action bytes: got %d, max %d", size, params.MaxActionBytes)
 	}
 	nonce := types.TransferNonce(msg.AgentId, payload, seq)
 

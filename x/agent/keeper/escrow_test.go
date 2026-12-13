@@ -276,6 +276,33 @@ func (s *EscrowTestSuite) TestTransfer_PayloadTooLarge() {
 	s.Require().Equal(uint64(0), agent.ActionSeq)
 }
 
+// TestTransfer_PayloadCapExcludesDeadline pins that adding the deadline kept
+// the memo capacity transfers had before: a transfer whose pre-deadline
+// payload is exactly MaxActionBytes settles, and one more memo byte fails.
+func (s *EscrowTestSuite) TestTransfer_PayloadCapExcludesDeadline() {
+	s.spendingAgent("a1")
+	s.fundEscrow("a1", 500)
+	_, _, recipient := testdata.KeyTestPubAddr()
+	params, err := s.k.GetParams(s.Ctx)
+	s.Require().NoError(err)
+
+	msg := s.transferMsg("a1", recipient, 100, 0)
+	fields := len(msg.Recipient) + len(spendDenom) + len(msg.Amount.String()) + 3 // three NUL separators
+	maxMemo := int(params.MaxActionBytes) - fields                                //nolint:gosec // default cap fits in int
+
+	msg.Memo = make([]byte, maxMemo+1)
+	s.signTransfer(msg, 0)
+	_, err = s.msgServer.SubmitAttestedTransfer(s.Ctx, msg)
+	s.Require().ErrorContains(err, "max action bytes")
+	s.requireNoTransferEffects("a1", 500, recipient)
+
+	msg.Memo = make([]byte, maxMemo)
+	s.signTransfer(msg, 0)
+	_, err = s.msgServer.SubmitAttestedTransfer(s.Ctx, msg)
+	s.Require().NoError(err)
+	s.Require().Equal(math.NewInt(100), s.App.BankKeeper.GetBalance(s.Ctx, recipient, spendDenom).Amount)
+}
+
 // legacyTransferNonce is the transfer nonce as derived before deadlines:
 // domain 0x02 over recipient ‖ 0x00 ‖ denom ‖ 0x00 ‖ amount ‖ 0x00 ‖ memo.
 // It is spelled out here because the production code no longer has it.
@@ -302,7 +329,7 @@ func (s *EscrowTestSuite) TestTransfer_LegacyTokenRejected() {
 	msg := s.transferMsg("a1", recipient, 100, 0)
 	legacyMemo := binary.BigEndian.AppendUint64(nil, msg.DeadlineHeight)
 	legacyMemo = append(legacyMemo, msg.Memo...)
-	s.Require().Equal(legacyMemo[8:], msg.Memo)
+	s.Require().Equal(legacyMemo[types.TransferDeadlineBytes:], msg.Memo)
 	s.Require().Equal(
 		types.AttestedTransferBytes(msg.Recipient, spendDenom, msg.Amount, msg.DeadlineHeight, msg.Memo),
 		[]byte(msg.Recipient+"\x00"+spendDenom+"\x00"+msg.Amount.String()+"\x00"+string(legacyMemo)),
