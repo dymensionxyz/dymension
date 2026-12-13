@@ -185,6 +185,9 @@ message MsgSubmitAttestedTransfer {
   ];
   bytes memo = 5;
   string token = 6;
+  // deadline_height is the last block height at which this transfer may
+  // settle. The enclave signs it, so the submitter cannot extend it.
+  uint64 deadline_height = 7;
 }
 
 message MsgSubmitAttestedTransferResponse { uint64 seq = 1; }
@@ -202,6 +205,9 @@ message AttestedTransferVoucher {
   bytes memo = 3;
   // token is the enclave attestation token for this voucher.
   string token = 4;
+  // deadline_height is the last block height at which this voucher may
+  // settle, signed by the enclave as in MsgSubmitAttestedTransfer.
+  uint64 deadline_height = 5;
 }
 
 // MsgSettleAttestedTransferBatch redeems many vouchers of one agent in a

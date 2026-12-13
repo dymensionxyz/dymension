@@ -135,8 +135,8 @@ func (k msgServer) SubmitAttestedAction(goCtx context.Context, msg *types.MsgSub
 // SubmitAttestedTransfer pays out from the agent's escrow to a recipient,
 // authorized by the same TEE attestation + nonce machinery as
 // SubmitAttestedAction. The nonce commits to the exact (recipient, denom,
-// amount, memo) in the transfer domain, so the enclave — not the submitter —
-// authorizes the payment.
+// amount, deadline, memo) in the transfer domain, so the enclave — not the
+// submitter — authorizes the payment and fixes how late it may settle.
 func (k msgServer) SubmitAttestedTransfer(goCtx context.Context, msg *types.MsgSubmitAttestedTransfer) (*types.MsgSubmitAttestedTransferResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
@@ -154,7 +154,7 @@ func (k msgServer) SubmitAttestedTransfer(goCtx context.Context, msg *types.MsgS
 		return nil, err
 	}
 
-	seq, err := k.settleOneTransfer(ctx, &agent, params, msg.Submitter, msg.Recipient, msg.Amount, msg.Memo, msg.Token)
+	seq, err := k.settleOneTransfer(ctx, &agent, params, msg.Submitter, msg.Recipient, msg.Amount, msg.DeadlineHeight, msg.Memo, msg.Token)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func (k msgServer) SettleAttestedTransferBatch(goCtx context.Context, msg *types
 
 	startSeq := agent.ActionSeq
 	for i, v := range msg.Vouchers {
-		if _, err := k.settleOneTransfer(ctx, &agent, params, msg.Submitter, v.Recipient, v.Amount, v.Memo, v.Token); err != nil {
+		if _, err := k.settleOneTransfer(ctx, &agent, params, msg.Submitter, v.Recipient, v.Amount, v.DeadlineHeight, v.Memo, v.Token); err != nil {
 			return nil, errorsmod.Wrapf(err, "voucher %d", i)
 		}
 	}
@@ -222,6 +222,7 @@ func (k msgServer) settleOneTransfer(
 	params types.Params,
 	submitter, recipientAddr string,
 	amount math.Int,
+	deadlineHeight uint64,
 	memo []byte,
 	token string,
 ) (uint64, error) {
@@ -232,12 +233,24 @@ func (k msgServer) settleOneTransfer(
 		return 0, errorsmod.Wrap(types.ErrRecipientNotAllowed, recipientAddr)
 	}
 
+	// Without a deadline, a submitter holding a signed token could settle it
+	// at any later height while action_seq stays put.
+	height := uint64(ctx.BlockHeight()) //nolint:gosec // block height is never negative
+	if deadlineHeight < height {
+		return 0, errorsmod.Wrapf(types.ErrTransferDeadlinePassed, "deadline %d, height %d", deadlineHeight, height)
+	}
+	// subtract rather than add: height+horizon can overflow for a large horizon
+	if deadlineHeight-height > params.MaxTransferDeadlineHorizonBlocks {
+		return 0, errorsmod.Wrapf(types.ErrTransferDeadlineTooFar, "deadline %d, height %d, max horizon %d", deadlineHeight, height, params.MaxTransferDeadlineHorizonBlocks)
+	}
+
 	seq := agent.ActionSeq
-	payload := types.AttestedTransferBytes(recipientAddr, agent.SpendDenom, amount, memo)
-	// bound the stored log entry, not just the memo: the payload is what the
-	// log persists
-	if uint64(len(payload)) > params.MaxActionBytes {
-		return 0, gerrc.ErrInvalidArgument.Wrapf("transfer payload exceeds max action bytes: got %d, max %d", len(payload), params.MaxActionBytes)
+	payload := types.AttestedTransferBytes(recipientAddr, agent.SpendDenom, amount, deadlineHeight, memo)
+	// Bound the stored log entry, not just the memo: the payload is what the
+	// log persists. The mandatory deadline is not counted, so it does not eat
+	// into the memo capacity transfers had before deadlines existed.
+	if size := len(payload) - types.TransferDeadlineBytes; uint64(size) > params.MaxActionBytes { //nolint:gosec // payload always holds the deadline, so size is never negative
+		return 0, gerrc.ErrInvalidArgument.Wrapf("transfer payload exceeds max action bytes: got %d, max %d", size, params.MaxActionBytes)
 	}
 	nonce := types.TransferNonce(agent.Id, payload, seq)
 
@@ -248,7 +261,6 @@ func (k msgServer) settleOneTransfer(
 		return 0, errorsmod.Wrap(err, "verify attestation")
 	}
 
-	height := uint64(ctx.BlockHeight()) //nolint:gosec // block height is never negative
 	if !agent.SpendAllows(height, amount) {
 		return 0, errorsmod.Wrapf(types.ErrSpendBudgetExceeded, "amount %s, remaining %s", amount, agent.RemainingWindowBudget(height))
 	}
@@ -273,11 +285,12 @@ func (k msgServer) settleOneTransfer(
 	}
 
 	if err := uevent.EmitTypedEvent(ctx, &types.EventAttestedTransfer{
-		AgentId:   agent.Id,
-		Seq:       seq,
-		Recipient: recipientAddr,
-		Amount:    sdk.NewCoin(agent.SpendDenom, amount),
-		Submitter: submitter,
+		AgentId:        agent.Id,
+		Seq:            seq,
+		Recipient:      recipientAddr,
+		Amount:         sdk.NewCoin(agent.SpendDenom, amount),
+		Submitter:      submitter,
+		DeadlineHeight: deadlineHeight,
 	}); err != nil {
 		return 0, err
 	}

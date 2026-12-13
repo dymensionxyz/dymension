@@ -44,7 +44,7 @@ func TestMsgSettleAttestedTransferBatchValidateBasic(t *testing.T) {
 	_, _, submitter := testdata.KeyTestPubAddr()
 	_, _, recipient := testdata.KeyTestPubAddr()
 	voucher := func() types.AttestedTransferVoucher {
-		return types.AttestedTransferVoucher{Recipient: recipient.String(), Amount: math.NewInt(1), Memo: []byte("m"), Token: "t"}
+		return types.AttestedTransferVoucher{Recipient: recipient.String(), Amount: math.NewInt(1), Memo: []byte("m"), Token: "t", DeadlineHeight: 1}
 	}
 	vouchers := func(n int) []types.AttestedTransferVoucher {
 		out := make([]types.AttestedTransferVoucher, n)
@@ -76,6 +76,7 @@ func TestMsgSettleAttestedTransferBatchValidateBasic(t *testing.T) {
 		{name: "zero amount", mutate: func(m *types.MsgSettleAttestedTransferBatch) { m.Vouchers[0].Amount = math.ZeroInt() }, wantErr: "amount"},
 		{name: "nil amount", mutate: func(m *types.MsgSettleAttestedTransferBatch) { m.Vouchers[0].Amount = math.Int{} }, wantErr: "amount"},
 		{name: "negative amount", mutate: func(m *types.MsgSettleAttestedTransferBatch) { m.Vouchers[0].Amount = math.NewInt(-1) }, wantErr: "amount"},
+		{name: "zero deadline", mutate: func(m *types.MsgSettleAttestedTransferBatch) { m.Vouchers[0].DeadlineHeight = 0 }, wantErr: "deadline height"},
 		{name: "empty token", mutate: func(m *types.MsgSettleAttestedTransferBatch) { m.Vouchers[0].Token = "" }, wantErr: "token"},
 	}
 	for _, tc := range tests {
@@ -92,4 +93,15 @@ func TestMsgSettleAttestedTransferBatchValidateBasic(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMsgSubmitAttestedTransferValidateBasic_DeadlineRequired(t *testing.T) {
+	_, _, addr := testdata.KeyTestPubAddr()
+	msg := types.MsgSubmitAttestedTransfer{
+		Submitter: addr.String(), AgentId: "a1", Recipient: addr.String(),
+		Amount: math.NewInt(1), Token: "t", DeadlineHeight: 1,
+	}
+	require.NoError(t, msg.ValidateBasic())
+	msg.DeadlineHeight = 0
+	require.Error(t, msg.ValidateBasic())
 }

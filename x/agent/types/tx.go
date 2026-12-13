@@ -31,7 +31,7 @@ func (m *MsgSubmitAttestedTransfer) ValidateBasic() error {
 	if m.AgentId == "" {
 		return gerrc.ErrInvalidArgument.Wrap("agent id is required")
 	}
-	return validateTransfer(m.Recipient, m.Amount, m.Token)
+	return validateTransfer(m.Recipient, m.Amount, m.DeadlineHeight, m.Token)
 }
 
 func (m *MsgSettleAttestedTransferBatch) ValidateBasic() error {
@@ -45,19 +45,22 @@ func (m *MsgSettleAttestedTransferBatch) ValidateBasic() error {
 		return gerrc.ErrInvalidArgument.Wrapf("vouchers: got %d, want 1..%d", len(m.Vouchers), MaxSettleBatchVouchers)
 	}
 	for i, v := range m.Vouchers {
-		if err := validateTransfer(v.Recipient, v.Amount, v.Token); err != nil {
+		if err := validateTransfer(v.Recipient, v.Amount, v.DeadlineHeight, v.Token); err != nil {
 			return errorsmod.Wrapf(err, "voucher %d", i)
 		}
 	}
 	return nil
 }
 
-func validateTransfer(recipient string, amount math.Int, token string) error {
+func validateTransfer(recipient string, amount math.Int, deadlineHeight uint64, token string) error {
 	if _, err := sdk.AccAddressFromBech32(recipient); err != nil {
 		return gerrc.ErrInvalidArgument.Wrap("recipient")
 	}
 	if amount.IsNil() || !amount.IsPositive() {
 		return gerrc.ErrInvalidArgument.Wrap("amount must be positive")
+	}
+	if deadlineHeight == 0 {
+		return gerrc.ErrInvalidArgument.Wrap("deadline height is required")
 	}
 	if token == "" {
 		return gerrc.ErrInvalidArgument.Wrap("token is required")

@@ -62,8 +62,18 @@ func (m Migrator) Migrate3to4(ctx sdk.Context) error {
 	return m.k.updateAllAgents(ctx, func(a *types.Agent) { a.LastActionHeight = h })
 }
 
-// Migrate4to5 initializes the voucher batch size cap added at version 5.
+// Migrate4to5 initializes fields added to the agent params at version 5.
 func (m Migrator) Migrate4to5(ctx sdk.Context) error {
+	params, err := m.k.GetParams(ctx)
+	if err != nil {
+		return err
+	}
+	params.MaxTransferDeadlineHorizonBlocks = types.DefaultMaxTransferDeadlineHorizonBlocks
+	return m.k.SetParams(ctx, params)
+}
+
+// Migrate5to6 initializes the voucher batch size cap added at version 6.
+func (m Migrator) Migrate5to6(ctx sdk.Context) error {
 	params, err := m.k.GetParams(ctx)
 	if err != nil {
 		return err

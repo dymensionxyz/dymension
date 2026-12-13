@@ -20,15 +20,21 @@ import (
 // voucher builds a voucher whose token equals the nonce the handler derives at
 // seq, so the fake verifier accepts it only at that seq.
 func (s *EscrowTestSuite) voucher(id string, recipient sdk.AccAddress, amt int64, seq uint64) types.AttestedTransferVoucher {
-	amount := math.NewInt(amt)
-	memo := []byte("v")
-	payload := types.AttestedTransferBytes(recipient.String(), spendDenom, amount, memo)
-	return types.AttestedTransferVoucher{
-		Recipient: recipient.String(),
-		Amount:    amount,
-		Memo:      memo,
-		Token:     types.TransferNonce(id, payload, seq),
+	v := types.AttestedTransferVoucher{
+		Recipient:      recipient.String(),
+		Amount:         math.NewInt(amt),
+		DeadlineHeight: uint64(s.Ctx.BlockHeight()) + deadlineSlack, //nolint:gosec // test height is never negative
+		Memo:           []byte("v"),
 	}
+	signVoucher(id, &v, seq)
+	return v
+}
+
+// signVoucher re-mints v's token over its current fields, as the enclave
+// would.
+func signVoucher(id string, v *types.AttestedTransferVoucher, seq uint64) {
+	payload := types.AttestedTransferBytes(v.Recipient, spendDenom, v.Amount, v.DeadlineHeight, v.Memo)
+	v.Token = types.TransferNonce(id, payload, seq)
 }
 
 func (s *EscrowTestSuite) batchMsg(id string, vouchers ...types.AttestedTransferVoucher) *types.MsgSettleAttestedTransferBatch {
@@ -118,7 +124,7 @@ func (s *EscrowTestSuite) TestSettleBatch_HappyPath() {
 	for i, v := range msg.Vouchers {
 		entry, found := s.k.GetActionLogEntry(s.Ctx, "a1", uint64(1+i))
 		s.Require().True(found, "seq %d", 1+i)
-		s.Require().Equal(types.AttestedTransferBytes(v.Recipient, spendDenom, v.Amount, v.Memo), entry.Payload)
+		s.Require().Equal(types.AttestedTransferBytes(v.Recipient, spendDenom, v.Amount, v.DeadlineHeight, v.Memo), entry.Payload)
 	}
 
 	transfers := s.eventsOfType("dymensionxyz.dymension.agent.EventAttestedTransfer")
@@ -200,13 +206,36 @@ func (s *EscrowTestSuite) TestSettleBatch_AllOrNothing() {
 			wantErr: types.ErrRecipientNotAllowed,
 		},
 		{
+			name:  "deadline passed",
+			setup: func() { s.Ctx = s.Ctx.WithBlockHeight(10) },
+			last: func() types.AttestedTransferVoucher {
+				v := s.voucher("a1", r2, 10, 2)
+				v.DeadlineHeight = uint64(s.Ctx.BlockHeight()) - 1 //nolint:gosec // test height is never negative
+				signVoucher("a1", &v, 2)
+				return v
+			},
+			wantErr: types.ErrTransferDeadlinePassed,
+		},
+		{
+			name: "deadline beyond horizon",
+			last: func() types.AttestedTransferVoucher {
+				params, err := s.k.GetParams(s.Ctx)
+				s.Require().NoError(err)
+				v := s.voucher("a1", r2, 10, 2)
+				v.DeadlineHeight = uint64(s.Ctx.BlockHeight()) + params.MaxTransferDeadlineHorizonBlocks + 1 //nolint:gosec // test height is never negative
+				signVoucher("a1", &v, 2)
+				return v
+			},
+			wantErr: types.ErrTransferDeadlineTooFar,
+		},
+		{
 			name: "payload over max action bytes",
 			last: func() types.AttestedTransferVoucher {
 				params, err := s.k.GetParams(s.Ctx)
 				s.Require().NoError(err)
 				v := s.voucher("a1", r2, 10, 2)
 				v.Memo = make([]byte, params.MaxActionBytes)
-				v.Token = types.TransferNonce("a1", types.AttestedTransferBytes(v.Recipient, spendDenom, v.Amount, v.Memo), 2)
+				signVoucher("a1", &v, 2)
 				return v
 			},
 			wantMsg: "max action bytes",
@@ -411,12 +440,12 @@ func (s *EscrowTestSuite) TestSettleBatch_UnknownAgentRejected() {
 	s.Require().ErrorContains(err, "not found")
 }
 
-func (s *EscrowTestSuite) TestMigrate4to5_DefaultsMaxSettleBatchSize() {
+func (s *EscrowTestSuite) TestMigrate5to6_DefaultsMaxSettleBatchSize() {
 	params := types.DefaultParams()
 	params.MaxSettleBatchSize = 0
 	s.Require().NoError(s.k.SetParams(s.Ctx, params))
 
-	s.Require().NoError(keeper.NewMigrator(*s.k).Migrate4to5(s.Ctx))
+	s.Require().NoError(keeper.NewMigrator(*s.k).Migrate5to6(s.Ctx))
 
 	params, err := s.k.GetParams(s.Ctx)
 	s.Require().NoError(err)
