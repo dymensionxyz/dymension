@@ -430,11 +430,11 @@ func migrateDeprecatedParamsKeeperSubspaces(ctx sdk.Context, keepers *upgrades.U
 	eibcSubspace = eibcSubspace.WithKeyTable(eibc.ParamKeyTable())
 	var eibcParams eibc.Params
 	eibcSubspace.GetParamSetIfExists(ctx, &eibcParams)
-	keepers.EIBCKeeper.SetParams(ctx, eibcmoduletypes.NewParams(
-		eibcParams.EpochIdentifier,
-		eibcParams.TimeoutFee,
-		eibcParams.ErrackFee,
-	))
+	newEIBCParams := eibcmoduletypes.DefaultParams()
+	newEIBCParams.EpochIdentifier = eibcParams.EpochIdentifier
+	newEIBCParams.TimeoutFee = eibcParams.TimeoutFee
+	newEIBCParams.ErrackFee = eibcParams.ErrackFee
+	keepers.EIBCKeeper.SetParams(ctx, newEIBCParams)
 
 	// DymNS module
 	var dymnsParams dymns.Params

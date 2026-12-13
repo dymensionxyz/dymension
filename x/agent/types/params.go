@@ -31,6 +31,11 @@ const DefaultValidationMaxResponsesPerRequest = 8
 // Governance can enable it, e.g. 100_800 blocks (~7 days at 6s blocks).
 const DefaultAgentLivenessWindowBlocks = 0
 
+// DefaultMaxTransferDeadlineHorizonBlocks is ~12h at 6s blocks. It is only a
+// safety clamp against a buggy enclave signing an effectively unbounded
+// deadline; enclaves are expected to sign far tighter ones.
+const DefaultMaxTransferDeadlineHorizonBlocks = 7200
+
 // DefaultValidationBountyExpiryBlocks is ~7 days at 6s blocks.
 const DefaultValidationBountyExpiryBlocks = 100_800
 
@@ -47,6 +52,7 @@ func DefaultParams() Params {
 		SpendRecipientAllowlistMax:       DefaultSpendRecipientAllowlistMax,
 		ValidationMaxResponsesPerRequest: DefaultValidationMaxResponsesPerRequest,
 		AgentLivenessWindowBlocks:        DefaultAgentLivenessWindowBlocks,
+		MaxTransferDeadlineHorizonBlocks: DefaultMaxTransferDeadlineHorizonBlocks,
 		ValidationBountyExpiryBlocks:     DefaultValidationBountyExpiryBlocks,
 	}
 }
@@ -78,6 +84,9 @@ func (p Params) Validate() error {
 	}
 	if p.ValidationUriMaxBytes == 0 {
 		return fmt.Errorf("validation uri max bytes must be positive")
+	}
+	if p.MaxTransferDeadlineHorizonBlocks == 0 {
+		return fmt.Errorf("max transfer deadline horizon blocks must be positive")
 	}
 	if p.ValidationBountyExpiryBlocks == 0 {
 		return fmt.Errorf("validation bounty expiry blocks must be positive")

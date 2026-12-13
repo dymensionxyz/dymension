@@ -68,6 +68,16 @@ func (m Migrator) Migrate4to5(ctx sdk.Context) error {
 	if err != nil {
 		return err
 	}
+	params.MaxTransferDeadlineHorizonBlocks = types.DefaultMaxTransferDeadlineHorizonBlocks
+	return m.k.SetParams(ctx, params)
+}
+
+// Migrate5to6 initializes fields added to the agent params at version 6.
+func (m Migrator) Migrate5to6(ctx sdk.Context) error {
+	params, err := m.k.GetParams(ctx)
+	if err != nil {
+		return err
+	}
 	params.ValidationBountyExpiryBlocks = types.DefaultValidationBountyExpiryBlocks
 	return m.k.SetParams(ctx, params)
 }

@@ -12,6 +12,7 @@ func TestParams_Validate(t *testing.T) {
 	require.NoError(t, types.DefaultParams().Validate())
 	require.Equal(t, uint64(50), types.DefaultParams().SpendRecipientAllowlistMax)
 	require.Equal(t, uint64(8), types.DefaultParams().ValidationMaxResponsesPerRequest)
+	require.Equal(t, uint64(7200), types.DefaultParams().MaxTransferDeadlineHorizonBlocks)
 	require.Equal(t, uint64(100_800), types.DefaultParams().ValidationBountyExpiryBlocks)
 
 	p := types.DefaultParams()
@@ -25,6 +26,10 @@ func TestParams_Validate(t *testing.T) {
 	p = types.DefaultParams()
 	p.ValidationMaxResponsesPerRequest = 0
 	require.NoError(t, p.Validate())
+
+	p = types.DefaultParams()
+	p.MaxTransferDeadlineHorizonBlocks = 0
+	require.Error(t, p.Validate())
 
 	p = types.DefaultParams()
 	p.ValidationBountyExpiryBlocks = 0
