@@ -39,6 +39,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Features
 
+* (agent) #2252 Add optional escrowed validation bounties: the validator's first attested verdict credits the bounty to its escrow, and the requester can reclaim an unclaimed bounty after `validation_bounty_expiry_blocks`.
 * (agent) #2257 Add a proof-of-liveness heartbeat: with `agent_liveness_window_blocks` set, agent-bound eIBC LPs and validation validators must have posted an attested action within the window (disabled by default).
 * (agent) #2219 Add enclave-attested validation verdicts with domain-separated replay protection and validator action-log entries.
 
