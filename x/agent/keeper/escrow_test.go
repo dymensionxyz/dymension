@@ -709,3 +709,34 @@ func (s *EscrowTestSuite) TestRecipientSpendInvariant() {
 	s.Require().NoError(s.k.SetAgent(s.Ctx, agent))
 	s.Require().Error(inv(s.Ctx))
 }
+
+// Agent ids are arbitrary strings. "café" and "cafè" differ only in the last
+// byte of a multi-byte rune, which a raw non-terminal StringKey would drop.
+func (s *EscrowTestSuite) TestRecipientSpend_IsolatedAcrossUnicodeAgentIDs() {
+	_, _, recipient := testdata.KeyTestPubAddr()
+	s.cappedAgent("café", 400, recipient)
+	otherOwner := s.cappedAgent("cafè", 400, recipient)
+
+	_, err := s.msgServer.SubmitAttestedTransfer(s.Ctx, s.transferMsg("café", recipient, 400, 0))
+	s.Require().NoError(err)
+
+	// the other agent's update (cap disabled) must not clear café's window
+	s.Require().NoError(s.updateCappedPolicy(otherOwner, "cafè", 0, recipient))
+	_, err = s.msgServer.SubmitAttestedTransfer(s.Ctx, s.transferMsg("café", recipient, 1, 1))
+	s.Require().ErrorIs(err, types.ErrRecipientBudgetExceeded)
+	s.Require().NoError(keeper.InvariantRecipientSpendWithinLimit(*s.k)(s.Ctx))
+}
+
+func (s *EscrowTestSuite) TestUpdateSpendPolicy_AgentIDWithNUL() {
+	_, _, recipient := testdata.KeyTestPubAddr()
+	id := "a\x00b"
+	owner := s.registerAgent(id)
+
+	_, err := s.msgServer.UpdateAgentSpendPolicy(s.Ctx,
+		types.NewMsgUpdateAgentSpendPolicy(owner.String(), id, spendDenom, math.NewInt(windowLimit), windowLen))
+	s.Require().NoError(err, "uncapped policy")
+	s.Require().NoError(s.updateCappedPolicy(owner, id, 400, recipient), "capped policy")
+	_, err = s.msgServer.UpdateAgentSpendPolicy(s.Ctx,
+		types.NewMsgUpdateAgentSpendPolicy(owner.String(), id, "", math.ZeroInt(), 0))
+	s.Require().NoError(err, "disable spending")
+}

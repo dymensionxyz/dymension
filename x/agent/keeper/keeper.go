@@ -34,8 +34,8 @@ type Keeper struct {
 	validationRequests  collections.Map[[]byte, types.ValidationRequest]
 	validationResponses collections.Map[collections.Pair[[]byte, uint64], types.ValidationResponse]
 	validationByAgent   collections.KeySet[collections.Pair[string, []byte]]
-	// recipientSpend is keyed by (agent id, recipient address bytes) so every
-	// encoding of one address shares a bucket.
+	// recipientSpend is keyed by (hex agent id, recipient address bytes) so
+	// every encoding of one address shares a bucket; see recipientSpendAgentKey.
 	recipientSpend collections.Map[collections.Pair[string, []byte], types.RecipientSpendWindow]
 }
 

@@ -87,16 +87,20 @@ func InvariantEscrowSolvency(k Keeper) uinv.Func {
 func InvariantRecipientSpendWithinLimit(k Keeper) uinv.Func {
 	return uinv.AnyErrorIsBreaking(func(ctx sdk.Context) error {
 		return k.recipientSpend.Walk(ctx, nil, func(key collections.Pair[string, []byte], rec types.RecipientSpendWindow) (bool, error) {
-			agent, found := k.GetAgent(ctx, key.K1())
+			agentID, err := recipientSpendAgentID(key)
+			if err != nil {
+				return true, err
+			}
+			agent, found := k.GetAgent(ctx, agentID)
 			if !found {
-				return true, fmt.Errorf("recipient spend for unknown agent: %s", key.K1())
+				return true, fmt.Errorf("recipient spend for unknown agent: %q", agentID)
 			}
 			limit := agent.SpendLimitPerRecipientPerWindow
 			if limit.IsNil() || limit.IsZero() {
 				return false, nil
 			}
 			if rec.Spent.IsNil() || rec.Spent.IsNegative() || rec.Spent.GT(limit) {
-				return true, fmt.Errorf("recipient spend out of bounds: agent %s recipient %s spent %s limit %s", key.K1(), sdk.AccAddress(key.K2()), rec.Spent, limit)
+				return true, fmt.Errorf("recipient spend out of bounds: agent %q recipient %s spent %s limit %s", agentID, sdk.AccAddress(key.K2()), rec.Spent, limit)
 			}
 			return false, nil
 		})

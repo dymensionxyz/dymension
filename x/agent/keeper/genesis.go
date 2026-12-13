@@ -138,12 +138,16 @@ func (k *Keeper) currentRecipientSpends(ctx sdk.Context) ([]types.RecipientSpend
 	height := uint64(ctx.BlockHeight()) //nolint:gosec // block height is never negative
 	var spends []types.RecipientSpend
 	err := k.recipientSpend.Walk(ctx, nil, func(key collections.Pair[string, []byte], rec types.RecipientSpendWindow) (bool, error) {
-		agent, found := k.GetAgent(ctx, key.K1())
+		agentID, err := recipientSpendAgentID(key)
+		if err != nil {
+			return true, err
+		}
+		agent, found := k.GetAgent(ctx, agentID)
 		if !found || !agent.RecipientSpendEnforced() || rec.WindowStartHeight != agent.SpendBucket(height) {
 			return false, nil
 		}
 		spends = append(spends, types.RecipientSpend{
-			AgentId:   key.K1(),
+			AgentId:   agentID,
 			Recipient: sdk.AccAddress(key.K2()).String(),
 			Window:    rec,
 		})

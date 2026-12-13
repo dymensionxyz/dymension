@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 
 	"cosmossdk.io/collections"
@@ -164,7 +165,7 @@ func (k msgServer) UpdateAgentSpendPolicy(goCtx context.Context, msg *types.MsgU
 // getRecipientSpend returns the recipient's spend window record; a missing
 // record is an empty window.
 func (k Keeper) getRecipientSpend(ctx sdk.Context, agentID string, recipient sdk.AccAddress) (types.RecipientSpendWindow, error) {
-	rec, err := k.recipientSpend.Get(ctx, collections.Join(agentID, []byte(recipient)))
+	rec, err := k.recipientSpend.Get(ctx, collections.Join(recipientSpendAgentKey(agentID), []byte(recipient)))
 	if errors.Is(err, collections.ErrNotFound) {
 		return types.RecipientSpendWindow{}, nil
 	}
@@ -172,11 +173,25 @@ func (k Keeper) getRecipientSpend(ctx sdk.Context, agentID string, recipient sdk
 }
 
 func (k Keeper) setRecipientSpend(ctx sdk.Context, agentID string, recipient sdk.AccAddress, rec types.RecipientSpendWindow) error {
-	return k.recipientSpend.Set(ctx, collections.Join(agentID, []byte(recipient)), rec)
+	return k.recipientSpend.Set(ctx, collections.Join(recipientSpendAgentKey(agentID), []byte(recipient)), rec)
 }
 
 // clearRecipientSpend drops all of the agent's per-recipient windows. The
 // records are bounded by the allowlist size, so this is bounded too.
 func (k Keeper) clearRecipientSpend(ctx sdk.Context, agentID string) error {
-	return k.recipientSpend.Clear(ctx, collections.NewPrefixedPairRange[string, []byte](agentID))
+	return k.recipientSpend.Clear(ctx, collections.NewPrefixedPairRange[string, []byte](recipientSpendAgentKey(agentID)))
+}
+
+// recipientSpendAgentKey hex-encodes the agent id for the recipientSpend pair
+// key. collections v0.4.0's non-terminal StringKey copies only the first byte
+// of each rune and rejects NUL, so raw ids such as "café" and "cafè" would
+// share one prefix and one agent's policy update would clear the other's
+// windows.
+func recipientSpendAgentKey(agentID string) string {
+	return hex.EncodeToString([]byte(agentID))
+}
+
+func recipientSpendAgentID(key collections.Pair[string, []byte]) (string, error) {
+	id, err := hex.DecodeString(key.K1())
+	return string(id), err
 }
