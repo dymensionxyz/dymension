@@ -121,8 +121,8 @@ func (k msgServer) SubmitAttestedAction(goCtx context.Context, msg *types.MsgSub
 // SubmitAttestedTransfer pays out from the agent's escrow to a recipient,
 // authorized by the same TEE attestation + nonce machinery as
 // SubmitAttestedAction. The nonce commits to the exact (recipient, denom,
-// amount, memo) in the transfer domain, so the enclave — not the submitter —
-// authorizes the payment.
+// amount, deadline, memo) in the transfer domain, so the enclave — not the
+// submitter — authorizes the payment and fixes how late it may settle.
 func (k msgServer) SubmitAttestedTransfer(goCtx context.Context, msg *types.MsgSubmitAttestedTransfer) (*types.MsgSubmitAttestedTransferResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
@@ -146,12 +146,24 @@ func (k msgServer) SubmitAttestedTransfer(goCtx context.Context, msg *types.MsgS
 		return nil, errorsmod.Wrap(types.ErrRecipientNotAllowed, msg.Recipient)
 	}
 
+	// Without a deadline, a submitter holding a signed token could settle it
+	// at any later height while action_seq stays put.
+	height := uint64(ctx.BlockHeight()) //nolint:gosec // block height is never negative
+	if msg.DeadlineHeight < height {
+		return nil, errorsmod.Wrapf(types.ErrTransferDeadlinePassed, "deadline %d, height %d", msg.DeadlineHeight, height)
+	}
+	// subtract rather than add: height+horizon can overflow for a large horizon
+	if msg.DeadlineHeight-height > params.MaxTransferDeadlineHorizonBlocks {
+		return nil, errorsmod.Wrapf(types.ErrTransferDeadlineTooFar, "deadline %d, height %d, max horizon %d", msg.DeadlineHeight, height, params.MaxTransferDeadlineHorizonBlocks)
+	}
+
 	seq := agent.ActionSeq
-	payload := types.AttestedTransferBytes(msg.Recipient, agent.SpendDenom, msg.Amount, msg.Memo)
-	// bound the stored log entry, not just the memo: the payload is what the
-	// log persists
-	if uint64(len(payload)) > params.MaxActionBytes {
-		return nil, gerrc.ErrInvalidArgument.Wrapf("transfer payload exceeds max action bytes: got %d, max %d", len(payload), params.MaxActionBytes)
+	payload := types.AttestedTransferBytes(msg.Recipient, agent.SpendDenom, msg.Amount, msg.DeadlineHeight, msg.Memo)
+	// Bound the stored log entry, not just the memo: the payload is what the
+	// log persists. The mandatory deadline is not counted, so it does not eat
+	// into the memo capacity transfers had before deadlines existed.
+	if size := len(payload) - types.TransferDeadlineBytes; uint64(size) > params.MaxActionBytes { //nolint:gosec // payload always holds the deadline, so size is never negative
+		return nil, gerrc.ErrInvalidArgument.Wrapf("transfer payload exceeds max action bytes: got %d, max %d", size, params.MaxActionBytes)
 	}
 	nonce := types.TransferNonce(msg.AgentId, payload, seq)
 
@@ -162,7 +174,6 @@ func (k msgServer) SubmitAttestedTransfer(goCtx context.Context, msg *types.MsgS
 		return nil, errorsmod.Wrap(err, "verify attestation")
 	}
 
-	height := uint64(ctx.BlockHeight()) //nolint:gosec // block height is never negative
 	if !agent.SpendAllows(height, msg.Amount) {
 		return nil, errorsmod.Wrapf(types.ErrSpendBudgetExceeded, "amount %s, remaining %s", msg.Amount, agent.RemainingWindowBudget(height))
 	}
@@ -205,11 +216,12 @@ func (k msgServer) SubmitAttestedTransfer(goCtx context.Context, msg *types.MsgS
 	}
 
 	if err := uevent.EmitTypedEvent(ctx, &types.EventAttestedTransfer{
-		AgentId:   msg.AgentId,
-		Seq:       seq,
-		Recipient: msg.Recipient,
-		Amount:    sdk.NewCoin(agent.SpendDenom, msg.Amount),
-		Submitter: msg.Submitter,
+		AgentId:        msg.AgentId,
+		Seq:            seq,
+		Recipient:      msg.Recipient,
+		Amount:         sdk.NewCoin(agent.SpendDenom, msg.Amount),
+		Submitter:      msg.Submitter,
+		DeadlineHeight: msg.DeadlineHeight,
 	}); err != nil {
 		return nil, err
 	}

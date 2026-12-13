@@ -11,6 +11,14 @@ const (
 	defaultEpochIdentifier = "hour"
 	defaultTimeoutFee      = "0.0015"
 	defaultErrAckFee       = "0.0015"
+
+	// MaxReputationScore is the top of x/agent's fixed-point average score
+	// scale (10000 = 100.00%).
+	MaxReputationScore = 10000
+
+	defaultReputationWeightFloor   = 2000
+	defaultReputationBaselineScore = 5000
+	maxReputationWeightFloor       = 100000
 )
 
 // NewParams creates a new Params instance
@@ -24,7 +32,11 @@ func NewParams(epochIdentifier string, timeoutFee math.LegacyDec, errAckFee math
 
 // DefaultParams returns a default set of parameters
 func DefaultParams() Params {
-	return NewParams(defaultEpochIdentifier, math.LegacyMustNewDecFromStr(defaultTimeoutFee), math.LegacyMustNewDecFromStr(defaultErrAckFee))
+	p := NewParams(defaultEpochIdentifier, math.LegacyMustNewDecFromStr(defaultTimeoutFee), math.LegacyMustNewDecFromStr(defaultErrAckFee))
+	p.ReputationWeightingEnabled = false
+	p.ReputationWeightFloor = defaultReputationWeightFloor
+	p.ReputationBaselineScore = defaultReputationBaselineScore
+	return p
 }
 
 // Validate validates the set of params
@@ -37,6 +49,12 @@ func (p Params) ValidateBasic() error {
 	}
 	if err := validateErrAckFee(p.ErrackFee); err != nil {
 		return fmt.Errorf("error acknowledgement fee: %w", err)
+	}
+	if p.ReputationBaselineScore > MaxReputationScore {
+		return fmt.Errorf("reputation baseline score: must be at most %d: got %d", MaxReputationScore, p.ReputationBaselineScore)
+	}
+	if p.ReputationWeightFloor > maxReputationWeightFloor {
+		return fmt.Errorf("reputation weight floor: must be at most %d: got %d", maxReputationWeightFloor, p.ReputationWeightFloor)
 	}
 	return nil
 }

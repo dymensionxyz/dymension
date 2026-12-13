@@ -34,9 +34,11 @@ type RollappKeeper interface {
 	IsHeightFinalized(ctx sdk.Context, rollappID string, height uint64) bool
 }
 
-// AgentKeeper provides liveness checks for LPs bound to an x/agent agent.
+// AgentKeeper provides liveness checks and reputation for LPs bound to an
+// x/agent agent.
 type AgentKeeper interface {
 	GetAgent(ctx sdk.Context, id string) (agenttypes.Agent, bool)
 	IsAgentLive(ctx sdk.Context, id string) bool
 	IsAgentFresh(ctx sdk.Context, id string) bool
+	GetReputation(ctx sdk.Context, id string) (agenttypes.Reputation, bool)
 }
