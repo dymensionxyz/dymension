@@ -16,13 +16,13 @@ func (k Keeper) GetValidationResponse(ctx sdk.Context, hash []byte, seq uint64) 
 	return v, err == nil
 }
 
-// RebaseValidationRequestHeights re-expresses every validation request's height
-// relative to height for a zero-height export, on the same terms as
-// RebaseLastActionHeights. The request height is the bounty clock, so an open
+// RebaseBountyHeights re-expresses every bounty clock relative to height for a
+// zero-height export, on the same terms as RebaseLastActionHeights, so an open
 // bounty keeps exactly its remaining claim window across the restart and an
-// expired one stays expired. Values are collected before writing so the store
-// is never written while an iterator is open.
-func (k Keeper) RebaseValidationRequestHeights(ctx sdk.Context, height int64) error {
+// expired one stays expired. Request inclusion heights are history and are
+// left untouched. Values are collected before writing so the store is never
+// written while an iterator is open.
+func (k Keeper) RebaseBountyHeights(ctx sdk.Context, height int64) error {
 	iter, err := k.validationRequests.Iterate(ctx, nil)
 	if err != nil {
 		return err
@@ -32,7 +32,10 @@ func (k Keeper) RebaseValidationRequestHeights(ctx sdk.Context, height int64) er
 		return err
 	}
 	for _, req := range reqs {
-		req.Height -= height
+		if !types.HasBounty(req.Bounty) {
+			continue
+		}
+		req.BountyHeight -= height
 		if err := k.validationRequests.Set(ctx, req.RequestHash, req); err != nil {
 			return err
 		}

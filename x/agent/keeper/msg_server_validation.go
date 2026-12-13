@@ -78,6 +78,7 @@ func (k msgServer) RequestValidation(goCtx context.Context, msg *types.MsgReques
 			return nil, errorsmod.Wrap(err, "escrow bounty")
 		}
 		req.Bounty = msg.Bounty
+		req.BountyHeight = ctx.BlockHeight()
 	}
 	if err := k.validationRequests.Set(ctx, msg.RequestHash, req); err != nil {
 		return nil, err
@@ -189,7 +190,7 @@ func (k msgServer) respondValidation(ctx sdk.Context, msg *types.MsgRespondValid
 // never depends on tx order within that block. Comparing elapsed blocks avoids
 // overflowing height + expiry for any expiry the params allow.
 func bountyExpired(ctx sdk.Context, req types.ValidationRequest, expiryBlocks uint64) bool {
-	elapsed := uint64(ctx.BlockHeight() - req.Height) //nolint:gosec // request heights never exceed the current height; zero-height export rebases them to at most 0
+	elapsed := uint64(ctx.BlockHeight() - req.BountyHeight) //nolint:gosec // bounty heights never exceed the current height; zero-height export rebases them to at most 0
 	return elapsed >= expiryBlocks
 }
 
@@ -227,7 +228,7 @@ func (k msgServer) ReclaimValidationBounty(goCtx context.Context, msg *types.Msg
 		return nil, gerrc.ErrInvalidArgument.Wrap("no reclaimable bounty")
 	}
 	if !bountyExpired(ctx, req, p.ValidationBountyExpiryBlocks) {
-		return nil, gerrc.ErrInvalidArgument.Wrapf("bounty not yet expired: request height %d, expiry blocks %d", req.Height, p.ValidationBountyExpiryBlocks)
+		return nil, gerrc.ErrInvalidArgument.Wrapf("bounty not yet expired: bounty height %d, expiry blocks %d", req.BountyHeight, p.ValidationBountyExpiryBlocks)
 	}
 	bounty := req.Bounty
 	requester := sdk.MustAccAddressFromBech32(msg.Requester)

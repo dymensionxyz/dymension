@@ -23,6 +23,11 @@ message ValidationRequest {
   cosmos.base.v1beta1.Coin bounty = 10 [ (gogoproto.nullable) = false ];
   // bounty_claimed is set once the bounty has been paid out or refunded.
   bool bounty_claimed = 11;
+  // bounty_height starts the bounty's expiry clock. It equals height when the
+  // bounty is escrowed, but unlike height it is rebased on zero-height export
+  // so the remaining claim window survives the restart while height keeps
+  // recording the request's inclusion block.
+  int64 bounty_height = 12;
 }
 
 message ValidationResponse {

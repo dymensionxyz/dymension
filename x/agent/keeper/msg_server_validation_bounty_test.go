@@ -332,7 +332,7 @@ func (s *ValidationBountyTestSuite) TestMigrate4to5_DefaultsBountyExpiry() {
 func (s *ValidationBountyTestSuite) restartFromZeroHeightExport(exportHeight int64) {
 	ctx := s.Ctx.WithBlockHeight(exportHeight)
 	s.Require().NoError(s.k.RebaseLastActionHeights(ctx, exportHeight))
-	s.Require().NoError(s.k.RebaseValidationRequestHeights(ctx, exportHeight))
+	s.Require().NoError(s.k.RebaseBountyHeights(ctx, exportHeight))
 	exported := keeper.ExportGenesis(ctx, s.k)
 	s.Require().NoError(exported.Validate())
 	cdc := codec.NewProtoCodec(s.App.InterfaceRegistry())
@@ -357,9 +357,11 @@ func (s *ValidationBountyTestSuite) restartFromZeroHeightExport(exportHeight int
 // A request opened at 990 with a 100-block expiry has 90 blocks left at export
 // height 1000. After the restart the validator can still claim at height 89
 // and only the requester can collect from height 90; an already-expired bounty
-// stays expired.
+// stays expired. Throughout, the recorded inclusion heights of the request,
+// its response, and a bounty-free request are unchanged history.
 func (s *ValidationBountyTestSuite) TestZeroHeightExportPreservesBountyWindow() {
 	const exportHeight, expiry = 1000, 100
+	plainHash := bytes.Repeat([]byte{3}, 32)
 	open := func(requestHeight int64) {
 		s.SetupTest()
 		p, err := s.k.GetParams(s.Ctx)
@@ -368,7 +370,25 @@ func (s *ValidationBountyTestSuite) TestZeroHeightExportPreservesBountyWindow() 
 		s.Require().NoError(s.k.SetParams(s.Ctx, p))
 		s.Ctx = s.Ctx.WithBlockHeight(requestHeight)
 		s.Require().NoError(s.request(s.bounty()))
+		bountyHash := s.hash
+		s.hash = plainHash
+		s.Require().NoError(s.request(sdk.Coin{}))
+		s.hash = bountyHash
+		s.Ctx = s.Ctx.WithBlockHeight(requestHeight + 5)
+		s.Require().NoError(s.respondPlain())
+
 		s.restartFromZeroHeightExport(exportHeight)
+
+		req := s.storedRequest()
+		s.Require().Equal(requestHeight, req.Height)
+		s.Require().Equal(requestHeight-exportHeight, req.BountyHeight)
+		resp, found := s.k.GetValidationResponse(s.Ctx, s.hash, 0)
+		s.Require().True(found)
+		s.Require().Equal(requestHeight+5, resp.Height)
+		plain, found := s.k.GetValidationRequest(s.Ctx, plainHash)
+		s.Require().True(found)
+		s.Require().Equal(requestHeight, plain.Height)
+		s.Require().Zero(plain.BountyHeight)
 	}
 
 	s.Run("last claimable block", func() {
