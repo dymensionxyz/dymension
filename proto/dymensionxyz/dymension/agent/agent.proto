@@ -37,6 +37,9 @@ message Params {
   // an attested action and still act (match eIBC orders, serve as a
   // validator). Zero disables the requirement.
   uint64 agent_liveness_window_blocks = 11;
+  // max_transfer_deadline_horizon_blocks bounds how far past the current
+  // height an attested transfer's deadline_height may be.
+  uint64 max_transfer_deadline_horizon_blocks = 12;
 }
 
 // Agent is a registered agent whose actions are attested by a TEE. Its action
@@ -130,6 +133,7 @@ message EventAttestedTransfer {
   string recipient = 3;
   cosmos.base.v1beta1.Coin amount = 4 [ (gogoproto.nullable) = false ];
   string submitter = 5;
+  uint64 deadline_height = 6;
 }
 
 // EventFundAgentEscrow is emitted when an agent's escrow is funded.
