@@ -264,6 +264,23 @@ func (k msgServer) settleOneTransfer(
 	if !agent.SpendAllows(height, amount) {
 		return 0, errorsmod.Wrapf(types.ErrSpendBudgetExceeded, "amount %s, remaining %s", amount, agent.RemainingWindowBudget(height))
 	}
+	recipient := sdk.MustAccAddressFromBech32(recipientAddr)
+	// The per-recipient cap runs in addition to the aggregate budget, never
+	// instead of it. Unconfigured agents skip the store read entirely. Each
+	// voucher of a batch reads the record the previous one wrote, so a batch
+	// accumulates against the same cap.
+	enforceRecipientCap := agent.RecipientSpendEnforced()
+	var recipientSpend types.RecipientSpendWindow
+	if enforceRecipientCap {
+		var err error
+		recipientSpend, err = k.getRecipientSpend(ctx, agent.Id, recipient)
+		if err != nil {
+			return 0, errorsmod.Wrap(err, "get recipient spend")
+		}
+		if !agent.RecipientSpendAllows(recipientSpend, height, amount) {
+			return 0, errorsmod.Wrapf(types.ErrRecipientBudgetExceeded, "amount %s, recipient remaining %s", amount, agent.RemainingRecipientBudget(recipientSpend, height))
+		}
+	}
 
 	payout := sdk.NewCoins(sdk.NewCoin(agent.SpendDenom, amount))
 	balance, negative := k.GetEscrowBalance(ctx, agent.Id).SafeSub(payout...)
@@ -273,12 +290,16 @@ func (k msgServer) settleOneTransfer(
 	if err := k.setEscrowBalance(ctx, agent.Id, balance); err != nil {
 		return 0, errorsmod.Wrap(err, "set escrow balance")
 	}
-	recipient := sdk.MustAccAddressFromBech32(recipientAddr)
 	if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, types.ModuleName, recipient, payout); err != nil {
 		return 0, errorsmod.Wrap(err, "send coins to recipient")
 	}
 
 	agent.RecordSpend(height, amount)
+	if enforceRecipientCap {
+		if err := k.setRecipientSpend(ctx, agent.Id, recipient, agent.RecordRecipientSpend(recipientSpend, height, amount)); err != nil {
+			return 0, errorsmod.Wrap(err, "set recipient spend")
+		}
+	}
 	payloadHash := sha256.Sum256(payload)
 	if err := k.recordAttested(ctx, agent, payload, payloadHash[:]); err != nil {
 		return 0, err

@@ -29,4 +29,6 @@ var (
 	ErrTooManyValidationResponses = errorsmod.Register(ModuleName, 25, "too many validation responses")
 	ErrTransferDeadlinePassed     = errorsmod.Register(ModuleName, 26, "transfer deadline height has passed")
 	ErrTransferDeadlineTooFar     = errorsmod.Register(ModuleName, 27, "transfer deadline height exceeds max horizon")
+	ErrRecipientBudgetExceeded    = errorsmod.Register(ModuleName, 28, "recipient spend budget exceeded for the current window")
+	ErrInvalidSpendPolicy         = errorsmod.Register(ModuleName, 29, "invalid spend policy")
 )
