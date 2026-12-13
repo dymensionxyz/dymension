@@ -64,6 +64,9 @@ func (g GenesisState) Validate() error {
 		if _, ok := requests[string(v.RequestHash)]; ok {
 			return ErrValidationRequestExists
 		}
+		if err := ValidateBounty(v.Bounty); err != nil {
+			return fmt.Errorf("validation request %x: %w", v.RequestHash, err)
+		}
 		requests[string(v.RequestHash)] = v
 	}
 	responses := make(map[string]struct{}, len(g.ValidationResponses))
