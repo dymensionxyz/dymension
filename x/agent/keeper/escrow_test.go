@@ -1,6 +1,9 @@
 package keeper_test
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	stdmath "math"
 	"testing"
 
@@ -271,6 +274,49 @@ func (s *EscrowTestSuite) TestTransfer_PayloadTooLarge() {
 
 	agent, _ := s.k.GetAgent(s.Ctx, "a1")
 	s.Require().Equal(uint64(0), agent.ActionSeq)
+}
+
+// legacyTransferNonce is the transfer nonce as derived before deadlines:
+// domain 0x02 over recipient ‖ 0x00 ‖ denom ‖ 0x00 ‖ amount ‖ 0x00 ‖ memo.
+// It is spelled out here because the production code no longer has it.
+func legacyTransferNonce(agentID, recipient, denom string, amount math.Int, memo []byte, seq uint64) string {
+	payload := []byte(recipient + "\x00" + denom + "\x00" + amount.String() + "\x00")
+	payload = append(payload, memo...)
+	payloadHash := sha256.Sum256(payload)
+	buf := append([]byte(agentID), payloadHash[:]...)
+	buf = binary.BigEndian.AppendUint64(buf, seq)
+	buf = append(buf, 0x02)
+	hash := sha256.Sum256(buf)
+	return hex.EncodeToString(hash[:])
+}
+
+// TestTransfer_LegacyTokenRejected pins the signing-format boundary. A legacy
+// signer authorized a memo whose first eight bytes happen to encode an
+// in-range height. Read in the new layout, that is the same byte string as a
+// deadline-bearing payload, but the legacy token must not verify for it.
+func (s *EscrowTestSuite) TestTransfer_LegacyTokenRejected() {
+	s.spendingAgent("a1")
+	s.fundEscrow("a1", 500)
+	_, _, recipient := testdata.KeyTestPubAddr()
+
+	msg := s.transferMsg("a1", recipient, 100, 0)
+	legacyMemo := binary.BigEndian.AppendUint64(nil, msg.DeadlineHeight)
+	legacyMemo = append(legacyMemo, msg.Memo...)
+	s.Require().Equal(legacyMemo[8:], msg.Memo)
+	s.Require().Equal(
+		types.AttestedTransferBytes(msg.Recipient, spendDenom, msg.Amount, msg.DeadlineHeight, msg.Memo),
+		[]byte(msg.Recipient+"\x00"+spendDenom+"\x00"+msg.Amount.String()+"\x00"+string(legacyMemo)),
+	)
+
+	newToken := msg.Token
+	msg.Token = legacyTransferNonce("a1", msg.Recipient, spendDenom, msg.Amount, legacyMemo, 0)
+	_, err := s.msgServer.SubmitAttestedTransfer(s.Ctx, msg)
+	s.Require().ErrorContains(err, "verify attestation")
+	s.requireNoTransferEffects("a1", 500, recipient)
+
+	msg.Token = newToken
+	_, err = s.msgServer.SubmitAttestedTransfer(s.Ctx, msg)
+	s.Require().NoError(err)
 }
 
 func (s *EscrowTestSuite) TestTransfer_ReplayRejected() {

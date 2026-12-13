@@ -14,10 +14,16 @@ import (
 // counter and killing the enclave-authorized payment. The tag makes the
 // nonce spaces disjoint: a token only verifies for the message type it was
 // minted for.
+//
+// 0x02 was the transfer domain before transfers carried a deadline. It is
+// retired, not reused: the deadline layout is the legacy layout with eight
+// bytes inserted before the arbitrary-byte memo, so every new payload also
+// parses as a legacy one. A legacy token whose memo began with those bytes
+// would otherwise authorize a deadline its signer never chose.
 const (
-	nonceDomainAction     byte = 0x01
-	nonceDomainTransfer   byte = 0x02
-	nonceDomainValidation byte = 0x03
+	nonceDomainAction           byte = 0x01
+	nonceDomainValidation       byte = 0x03
+	nonceDomainDeadlineTransfer byte = 0x04
 )
 
 // ActionNonce derives the per-action nonce that binds an attestation token to
@@ -36,7 +42,7 @@ func ActionNonce(agentID string, payload []byte, actionSeq uint64) string {
 // TransferNonce is ActionNonce in the transfer domain: same layout, disjoint
 // nonce space (see the domain tag comment above).
 func TransferNonce(agentID string, payload []byte, actionSeq uint64) string {
-	return attestNonce(nonceDomainTransfer, agentID, payload, actionSeq)
+	return attestNonce(nonceDomainDeadlineTransfer, agentID, payload, actionSeq)
 }
 
 // attestNonce hashes agentID ‖ sha256(payload) ‖ seq ‖ domain. The suffix after
