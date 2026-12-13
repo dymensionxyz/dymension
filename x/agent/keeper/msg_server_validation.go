@@ -189,7 +189,7 @@ func (k msgServer) respondValidation(ctx sdk.Context, msg *types.MsgRespondValid
 // never depends on tx order within that block. Comparing elapsed blocks avoids
 // overflowing height + expiry for any expiry the params allow.
 func bountyExpired(ctx sdk.Context, req types.ValidationRequest, expiryBlocks uint64) bool {
-	elapsed := uint64(ctx.BlockHeight() - req.Height) //nolint:gosec // a request is never above the current height
+	elapsed := uint64(ctx.BlockHeight() - req.Height) //nolint:gosec // request heights never exceed the current height; zero-height export rebases them to at most 0
 	return elapsed >= expiryBlocks
 }
 

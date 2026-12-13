@@ -324,3 +324,75 @@ func (s *ValidationBountyTestSuite) TestMigrate4to5_DefaultsBountyExpiry() {
 	s.Require().NoError(err)
 	s.Require().Equal(uint64(types.DefaultValidationBountyExpiryBlocks), p.ValidationBountyExpiryBlocks)
 }
+
+// restartFromZeroHeightExport runs the zero-height export preparation at
+// exportHeight, round-trips the agent genesis through JSON, and imports it
+// into a fresh app whose module account holds the escrowed coins, as the bank
+// genesis would carry them. The suite then points at the restarted chain.
+func (s *ValidationBountyTestSuite) restartFromZeroHeightExport(exportHeight int64) {
+	ctx := s.Ctx.WithBlockHeight(exportHeight)
+	s.Require().NoError(s.k.RebaseLastActionHeights(ctx, exportHeight))
+	s.Require().NoError(s.k.RebaseValidationRequestHeights(ctx, exportHeight))
+	exported := keeper.ExportGenesis(ctx, s.k)
+	s.Require().NoError(exported.Validate())
+	cdc := codec.NewProtoCodec(s.App.InterfaceRegistry())
+	bz, err := cdc.MarshalJSON(exported)
+	s.Require().NoError(err)
+	var imported types.GenesisState
+	s.Require().NoError(cdc.UnmarshalJSON(bz, &imported))
+	escrowed := s.App.BankKeeper.GetAllBalances(ctx, authtypes.NewModuleAddress(types.ModuleName))
+
+	s.App = apptesting.Setup(s.T())
+	s.Ctx = s.App.NewContext(false).WithBlockHeight(1)
+	key := s.App.GetKVStoreKeys()[types.StoreKey]
+	s.k = keeper.NewKeeper(s.App.AppCodec(), runtime.NewKVStoreService(key), &fakeVerifier{}, s.App.BankKeeper, authtypes.NewModuleAddress(govtypes.ModuleName).String())
+	s.msgServer = keeper.NewMsgServerImpl(*s.k)
+	keeper.InitGenesis(s.Ctx, s.k, imported)
+	if !escrowed.IsZero() {
+		s.FundModuleAcc(types.ModuleName, escrowed)
+	}
+	s.Require().NoError(keeper.InvariantEscrowSolvency(*s.k)(s.Ctx))
+}
+
+// A request opened at 990 with a 100-block expiry has 90 blocks left at export
+// height 1000. After the restart the validator can still claim at height 89
+// and only the requester can collect from height 90; an already-expired bounty
+// stays expired.
+func (s *ValidationBountyTestSuite) TestZeroHeightExportPreservesBountyWindow() {
+	const exportHeight, expiry = 1000, 100
+	open := func(requestHeight int64) {
+		s.SetupTest()
+		p, err := s.k.GetParams(s.Ctx)
+		s.Require().NoError(err)
+		p.ValidationBountyExpiryBlocks = expiry
+		s.Require().NoError(s.k.SetParams(s.Ctx, p))
+		s.Ctx = s.Ctx.WithBlockHeight(requestHeight)
+		s.Require().NoError(s.request(s.bounty()))
+		s.restartFromZeroHeightExport(exportHeight)
+	}
+
+	s.Run("last claimable block", func() {
+		open(990)
+		s.Ctx = s.Ctx.WithBlockHeight(89)
+		s.Require().ErrorContains(s.reclaim(s.requester.String()), "bounty not yet expired")
+		s.Require().NoError(s.respondAttested())
+		s.Require().Equal(int64(bountyAmount), s.validatorEscrow().Int64())
+		s.Require().True(s.storedRequest().BountyClaimed)
+	})
+	s.Run("first reclaimable block", func() {
+		open(990)
+		s.Ctx = s.Ctx.WithBlockHeight(90)
+		s.Require().NoError(s.respondAttested())
+		s.Require().Zero(s.validatorEscrow().Int64())
+		s.Require().False(s.storedRequest().BountyClaimed)
+		s.Require().NoError(s.reclaim(s.requester.String()))
+		s.requireInt(math.NewInt(bountyAmount), s.requesterBalance())
+	})
+	s.Run("already expired stays expired", func() {
+		open(890)
+		s.Require().NoError(s.respondAttested())
+		s.Require().Zero(s.validatorEscrow().Int64())
+		s.Require().NoError(s.reclaim(s.requester.String()))
+		s.requireInt(math.NewInt(bountyAmount), s.requesterBalance())
+	})
+}

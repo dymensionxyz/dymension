@@ -255,4 +255,7 @@ func (app *App) prepForZeroHeightGenesis(ctx sdk.Context, jailAllowedAddrs []str
 	if err := app.AgentKeeper.RebaseLastActionHeights(ctx, app.LastBlockHeight()); err != nil {
 		panic(err)
 	}
+	if err := app.AgentKeeper.RebaseValidationRequestHeights(ctx, app.LastBlockHeight()); err != nil {
+		panic(err)
+	}
 }
