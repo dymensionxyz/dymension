@@ -161,15 +161,11 @@ func TestRateLimitEpochAdvancesAfterActivation(t *testing.T) {
 	require.Equal(t, math.ZeroInt(), outflowOf(t, a, ctx, rlChannel))
 	require.Equal(t, math.NewInt(700), outflowOf(t, a, ctx, rlChannel24))
 
-	// farFuture is strictly past the 00:00 boundary which opens epoch 24. The loop walks the epoch up to that
-	// boundary, and the daily quota has to survive every boundary it crosses on the way.
+	// farFuture is strictly past the 00:00 boundary which opens epoch 24. One block walks the epoch all the way up
+	// to that boundary, and the daily quota has to survive every boundary crossed on the way to it.
 	farFuture := rlStart.Truncate(time.Hour).Add(14*time.Hour + 30*time.Minute)
-	for h := int64(4); a.RateLimitingKeeper.GetHourEpoch(ctx).EpochNumber < 24; h++ {
-		require.Equal(t, math.NewInt(700), outflowOf(t, a, ctx, rlChannel24),
-			"daily quota reset at epoch %d", a.RateLimitingKeeper.GetHourEpoch(ctx).EpochNumber)
-		require.Less(t, h, int64(40), "epoch is not advancing")
-		beginBlock(t, a, ctx, h, farFuture)
-	}
+	require.Equal(t, math.NewInt(700), outflowOf(t, a, ctx, rlChannel24))
+	beginBlock(t, a, ctx, 4, farFuture)
 
 	epoch = a.RateLimitingKeeper.GetHourEpoch(ctx)
 	require.Equal(t, uint64(24), epoch.EpochNumber)
@@ -177,8 +173,8 @@ func TestRateLimitEpochAdvancesAfterActivation(t *testing.T) {
 	require.Equal(t, math.ZeroInt(), outflowOf(t, a, ctx, rlChannel24))
 }
 
-// rlCatchUpCap mirrors the production iteration cap of the catch-up loop, hours in ten years.
-const rlCatchUpCap = 10 * 365 * 24
+// rlCatchUpCap mirrors the production iteration cap of the catch-up loop, hours in a year.
+const rlCatchUpCap = 24 * 366
 
 // A gap in block time, from a halt or from the re-seed step having been discarded, is caught up inside one block.
 // The module advances the epoch by one hour per call and resets, on each hour it lands on, the quotas whose duration

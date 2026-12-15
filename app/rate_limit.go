@@ -10,11 +10,11 @@ import (
 	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 )
 
-// rateLimitEpochCatchUpCap bounds the catch-up loop below. One call of the module's begin blocker advances the
-// hour epoch by at most one hour, so a gap of block time costs one call per hour of the gap; ten years of hours is
-// far beyond any halt the chain could be resumed from, and the cap is only there so that a store which kept
-// reporting an advancing epoch could not spin the block forever.
-const rateLimitEpochCatchUpCap = 10 * 365 * 24
+// rateLimitEpochCatchUpCap bounds the catch-up loop below. One call of the module's begin blocker advances the hour
+// epoch by at most one hour, so a gap of block time costs one call per hour of the gap. A year of hours keeps the
+// work of one block bounded; a gap longer than that is not lost, it simply carries on being caught up on the next
+// block, and the cap is what stops a store which kept reporting an advancing epoch from spinning a block forever.
+const rateLimitEpochCatchUpCap = 24 * 366
 
 // beginBlockRateLimiting advances the rate limiting module's hourly epoch and resets the quotas which expired with
 // it. The module's own AppModule.BeginBlock has the pre 0.50 signature, so the module manager never calls it and
