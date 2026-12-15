@@ -222,7 +222,7 @@ func (a *AppKeepers) InitKeepers(
 	// through a closure instead of capturing it here
 	a.ActivationGate = activation.NewGate(func() activation.DisableList {
 		return a.CircuitBreakerKeeper.DisableList
-	}, a.reseedRateLimitHourEpoch)
+	}, a.reseedRateLimitHourEpoch, a.unwindDrainedPoolsStep)
 
 	// init keepers
 	a.ParamsKeeper = initParamsKeeper(appCodec, legacyAmino, a.keys[paramstypes.StoreKey], a.tkeys[paramstypes.TStoreKey])
