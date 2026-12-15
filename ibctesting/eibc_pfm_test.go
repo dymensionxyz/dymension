@@ -7,6 +7,7 @@ import (
 
 	"cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	packetforwardtypes "github.com/cosmos/ibc-apps/middleware/packet-forward-middleware/v8/packetforward/types"
 	"github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
@@ -16,6 +17,7 @@ import (
 	"github.com/dymensionxyz/dymension/v3/app/apptesting"
 	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	commontypes "github.com/dymensionxyz/dymension/v3/x/common/types"
+	delayedacktypes "github.com/dymensionxyz/dymension/v3/x/delayedack/types"
 	eibctypes "github.com/dymensionxyz/dymension/v3/x/eibc/types"
 )
 
@@ -181,9 +183,16 @@ func (s *eibcSuite) orderOfType(t commontypes.RollappPacket_Type) *eibctypes.Dem
 	return nil
 }
 
+// activate opens the gate the way the release does on chain: a sentinel naming the next hub block, which that
+// block's BeginBlock turns into the done marker once it has run the activation steps.
 func (s *eibcSuite) activate() {
 	s.T().Helper()
-	s.Require().NoError(s.hubApp().CircuitBreakerKeeper.DisableList.Set(s.hubCtx(), activation.DoneMarker))
+
+	next := s.hubCtx().BlockHeight()
+	s.Require().NoError(s.hubApp().CircuitBreakerKeeper.DisableList.Set(s.hubCtx(), activation.SentinelKey(next)))
+	s.coordinator.CommitBlock(s.hubChain())
+
+	s.Require().True(s.hubApp().ActivationGate.IsActive(s.hubCtx()))
 }
 
 // forwardedTimeoutOrder produces, with the gate still closed, exactly the order the fix stops being created: a
@@ -267,6 +276,39 @@ func (s *eibcSuite) TestPFMForwardedOrderFulfillableBeforeActivation() {
 	order := s.forwardedTimeoutOrder()
 
 	fulfiller := s.hubChain().SenderAccounts[1].SenderAccount.GetAddress()
+	s.fundWithOrderDenom(fulfiller, order)
+
+	_, err := s.msgServer().FulfillOrder(s.hubCtx(), &eibctypes.MsgFulfillOrder{
+		FulfillerAddress: fulfiller.String(),
+		OrderId:          order.Id,
+		ExpectedFee:      order.Fee[0].Amount.String(),
+	})
+	s.Require().NoError(err)
+
+	order, err = s.eibcK().GetDemandOrder(s.hubCtx(), commontypes.Status_PENDING, order.Id)
+	s.Require().NoError(err)
+	s.Require().True(order.IsFulfilled())
+}
+
+// A recv order's packet was sent by the rollapp, so its source port, channel and sequence are the rollapp's and
+// name nothing in the hub's own forward index. They can still collide with an entry in it, and the skip for recv
+// orders is what keeps such a collision from blocking an ordinary order.
+func (s *eibcSuite) TestRecvOrderFulfillableDespiteForwardIndexCollision() {
+	s.activate()
+	s.updateRollappState(uint64(s.rollappCtx().BlockHeight())) //nolint:gosec
+
+	recipient := s.hubChain().SenderAccounts[1].SenderAccount.GetAddress()
+	pkt := s.transferRollappToHub(s.path, s.rollappSender(), recipient.String(), "1000",
+		delayedacktypes.CreateMemo("150", nil), false)
+
+	order := s.orderOfType(commontypes.RollappPacket_ON_RECV)
+	s.Require().NotNil(order)
+
+	// the same key the middleware writes and the fulfil check reads, built from the recv packet's own source
+	s.hubCtx().KVStore(s.hubApp().GetKey(packetforwardtypes.StoreKey)).Set(
+		packetforwardtypes.RefundPacketKey(pkt.SourceChannel, pkt.SourcePort, pkt.Sequence), []byte{1})
+
+	fulfiller := s.hubChain().SenderAccounts[2].SenderAccount.GetAddress()
 	s.fundWithOrderDenom(fulfiller, order)
 
 	_, err := s.msgServer().FulfillOrder(s.hubCtx(), &eibctypes.MsgFulfillOrder{

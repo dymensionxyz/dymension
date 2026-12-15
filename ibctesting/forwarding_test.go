@@ -14,7 +14,6 @@ import (
 	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 	"github.com/dymensionxyz/dymension/v3/app/apptesting"
-	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	commontypes "github.com/dymensionxyz/dymension/v3/x/common/types"
 	delayedackkeeper "github.com/dymensionxyz/dymension/v3/x/delayedack/keeper"
 	delayedacktypes "github.com/dymensionxyz/dymension/v3/x/delayedack/types"
@@ -308,7 +307,7 @@ func (s *eibcForwardSuite) runFinalizeFwdTC(tc FinalizeFwdTC) {
 // If the underlying ibc transfer fails when the packet is finalized, the recipient was never credited, so running
 // the hook anyway would spend funds the recipient already had.
 func (s *eibcForwardSuite) TestFinalizeFwdHookSkippedOnFailedTransfer() {
-	s.Require().NoError(s.hubApp().CircuitBreakerKeeper.DisableList.Set(s.hubCtx(), activation.DoneMarker))
+	s.activate()
 	s.runFinalizeFwdHookOnFailedTransfer(true)
 }
 
