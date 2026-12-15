@@ -48,6 +48,7 @@ func newCosmosAnteHandler(options HandlerOptions) sdk.AnteHandler {
 
 		// decorator that runs our custom logic for all IBC messages, even wrapped msgs
 		NewInnerDecorator(
+			options.ActivationGate,
 			proofheightante.NewIBCProofHeightDecorator(options.ActivationGate).InnerCallback,
 			lightclientkeeper.NewIBCMessagesDecorator(*options.LightClientKeeper, options.IBCKeeper.ClientKeeper, options.IBCKeeper.ChannelKeeper, options.RollappKeeper, options.ActivationGate).InnerCallback,
 		),

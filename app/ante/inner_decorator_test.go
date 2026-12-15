@@ -40,7 +40,7 @@ func dummyInnerCallback2(ctx sdk.Context, msg sdk.Msg, simulate bool, depth int)
 func (suite *AnteTestSuite) TestInnerDecoratorDummyCallback() {
 	suite.SetupTestCheckTx(false)
 
-	decorator := ante.NewInnerDecorator(dummyInnerCallback1)
+	decorator := ante.NewInnerDecorator(suite.activationGate(), dummyInnerCallback1)
 
 	testCases := []struct {
 		name string
@@ -88,7 +88,7 @@ func (suite *AnteTestSuite) TestInnerDecoratorDummyCallback() {
 func (suite *AnteTestSuite) TestInnerDecoratorErrorOnDepth() {
 	suite.SetupTestCheckTx(false)
 
-	decorator := ante.NewInnerDecorator(dummyErrorOnDepthCallback)
+	decorator := ante.NewInnerDecorator(suite.activationGate(), dummyErrorOnDepthCallback)
 
 	testCases := []struct {
 		name        string
@@ -143,7 +143,7 @@ func (suite *AnteTestSuite) TestInnerDecoratorErrorOnDepth() {
 func (suite *AnteTestSuite) TestInnerDecoratorMultipleCallbacks() {
 	suite.SetupTestCheckTx(false)
 
-	decorator := ante.NewInnerDecorator(dummyInnerCallback1, dummyInnerCallback2, dummyErrorOnDepthCallback)
+	decorator := ante.NewInnerDecorator(suite.activationGate(), dummyInnerCallback1, dummyInnerCallback2, dummyErrorOnDepthCallback)
 
 	testCases := []struct {
 		name        string
@@ -212,7 +212,7 @@ func (suite *AnteTestSuite) TestInnerDecoratorCountCallbackCalls() {
 	}
 
 	// we call the callback twice, just to make sure it's called twice per message
-	decorator := ante.NewInnerDecorator(countingCallback, countingCallback)
+	decorator := ante.NewInnerDecorator(suite.activationGate(), countingCallback, countingCallback)
 
 	testCases := []struct {
 		name          string
