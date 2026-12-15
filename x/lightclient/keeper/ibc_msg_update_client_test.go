@@ -17,6 +17,7 @@ import (
 	keepertest "github.com/dymensionxyz/dymension/v3/testutil/keeper"
 	"github.com/dymensionxyz/dymension/v3/x/lightclient/keeper"
 	rollapptypes "github.com/dymensionxyz/dymension/v3/x/rollapp/types"
+	"github.com/dymensionxyz/gerr-cosmos/gerrc"
 	"github.com/stretchr/testify/require"
 )
 
@@ -148,7 +149,10 @@ func handleMsgUpdateClientGood(t *testing.T, gateActive bool) {
 // opens that squatted key blocks every update of the foreign chain's client; after it, the sequencer only counts
 // for clients of its own rollapp.
 func TestHandleMsgUpdateClientSquattedProposerOnForeignClient(t *testing.T) {
-	const foreignClient = "07-tendermint-10"
+	const (
+		foreignClient = "07-tendermint-10"
+		otherRollapp  = "other_1234-1"
+	)
 
 	newMsg := func(t *testing.T, proposer []byte, vs *cmtproto.ValidatorSet) *ibcclienttypes.MsgUpdateClient {
 		t.Helper()
@@ -172,15 +176,25 @@ func TestHandleMsgUpdateClientSquattedProposerOnForeignClient(t *testing.T) {
 		return &ibcclienttypes.MsgUpdateClient{ClientId: foreignClient, ClientMessage: clientMsg, Signer: "relayerAddr"}
 	}
 
-	newDecorator := func(t *testing.T, gateActive bool) (keeper.IBCMessagesDecorator, sdk.Context) {
+	// chainID is what the client under update is a client of, canonicalFor names the rollapp the client is the
+	// canonical client of, if any. An empty chainID leaves the client state out of the store altogether.
+	newDecorator := func(t *testing.T, gateActive bool, chainID, canonicalFor string) (keeper.IBCMessagesDecorator, sdk.Context) {
 		t.Helper()
 		k, ctx := keepertest.LightClientKeeper(t)
-		clientStates := map[string]exported.ClientState{
-			foreignClient: &ibctm.ClientState{ChainId: "noble-1"},
+		clientStates := map[string]exported.ClientState{}
+		if chainID != "" {
+			clientStates[foreignClient] = &ibctm.ClientState{ChainId: chainID}
+		}
+		if canonicalFor != "" {
+			k.SetCanonicalClient(ctx, canonicalFor, foreignClient)
 		}
 		rollapps := map[string]rollapptypes.Rollapp{
 			keepertest.DefaultRollapp: {
 				RollappId: keepertest.DefaultRollapp,
+				Revisions: []rollapptypes.Revision{{Number: 1}},
+			},
+			otherRollapp: {
+				RollappId: otherRollapp,
 				Revisions: []rollapptypes.Revision{{Number: 1}},
 			},
 		}
@@ -194,20 +208,42 @@ func TestHandleMsgUpdateClientSquattedProposerOnForeignClient(t *testing.T) {
 		return newMsg(t, keepertest.Alice.MustProposerAddr(), ConvertValidatorSet(keepertest.Alice.MustValset()))
 	}
 
+	// the squatted key made the foreign chain's own update fail the rollapp revision check, which the foreign chain
+	// can never satisfy
 	t.Run("gate active: false", func(t *testing.T) {
-		dec, ctx := newDecorator(t, false)
-		require.Error(t, dec.HandleMsgUpdateClient(ctx, squattedMsg(t)))
+		dec, ctx := newDecorator(t, false, "noble-1", "")
+		err := dec.HandleMsgUpdateClient(ctx, squattedMsg(t))
+		require.ErrorIs(t, err, gerrc.ErrFailedPrecondition)
+		require.ErrorContains(t, err, "client update revision mismatch (expected: 1 , actual: 0)")
 	})
 
 	t.Run("gate active: true", func(t *testing.T) {
-		dec, ctx := newDecorator(t, true)
+		dec, ctx := newDecorator(t, true, "noble-1", "")
 		require.NoError(t, dec.HandleMsgUpdateClient(ctx, squattedMsg(t)))
+	})
+
+	// scoping the sequencer to its own rollapp must not let a sequencer of one rollapp update another rollapp's
+	// canonical client
+	t.Run("canonical client of a different rollapp", func(t *testing.T) {
+		dec, ctx := newDecorator(t, true, otherRollapp, otherRollapp)
+		err := dec.HandleMsgUpdateClient(ctx, squattedMsg(t))
+		require.ErrorIs(t, err, gerrc.ErrInvalidArgument)
+		require.ErrorContains(t, err, "update canonical client with non sequencer header")
+	})
+
+	// a client with no client state cannot be shown to belong to the sequencer's rollapp, so the header counts as a
+	// non sequencer header
+	t.Run("client state missing", func(t *testing.T) {
+		dec, ctx := newDecorator(t, true, "", keepertest.DefaultRollapp)
+		err := dec.HandleMsgUpdateClient(ctx, squattedMsg(t))
+		require.ErrorIs(t, err, gerrc.ErrInvalidArgument)
+		require.ErrorContains(t, err, "update canonical client with non sequencer header")
 	})
 
 	// control: a proposer which is not a sequencer at all was always accepted
 	t.Run("proposer is not a sequencer", func(t *testing.T) {
 		for _, active := range []bool{false, true} {
-			dec, ctx := newDecorator(t, active)
+			dec, ctx := newDecorator(t, active, "noble-1", "")
 			other := cmtcrypto.GenPrivKey().PubKey()
 			vs := ConvertValidatorSet(keepertest.Alice.MustValset())
 			vs.Proposer.Address = other.Address()
