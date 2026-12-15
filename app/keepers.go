@@ -422,6 +422,7 @@ func (a *AppKeepers) InitKeepers(
 		a.RollappKeeper,
 		a.SequencerKeeper,
 		&a.SponsorshipKeeper,
+		a.ActivationGate,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
 
@@ -484,9 +485,9 @@ func (a *AppKeepers) InitKeepers(
 		a.BankKeeper,
 		a.DelayedAckKeeper,
 		a.RollappKeeper,
-		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 		packetForwardInFlight{storeKey: a.keys[packetforwardtypes.StoreKey]},
 		a.ActivationGate,
+		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
 
 	a.DymNSKeeper = dymnskeeper.NewKeeper(

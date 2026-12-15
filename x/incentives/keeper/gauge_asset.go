@@ -1,17 +1,22 @@
 package keeper
 
 import (
+	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"time"
 
 	"cosmossdk.io/math"
+	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/dymensionxyz/dymension/v3/x/incentives/types"
 	lockuptypes "github.com/dymensionxyz/dymension/v3/x/lockup/types"
 	txfeestypes "github.com/osmosis-labs/osmosis/v15/x/txfees/types"
 )
+
+var errCalcBaseInCoin = errors.New("calc base in coin panicked")
 
 // CreateAssetGauge creates a gauge and sends coins to the gauge.
 func (k Keeper) CreateAssetGauge(ctx sdk.Context, isPerpetual bool, owner sdk.AccAddress, coins sdk.Coins, distrTo lockuptypes.QueryCondition, startTime time.Time, numEpochsPaidOver uint64) (uint64, error) {
@@ -219,6 +224,9 @@ func (k Keeper) calculateAssetGaugeRewards(
 
 	totalDistrCoins := sdk.NewCoins()
 
+	// read once: distribution runs over every lock of every gauge, and the gate cannot change mid block
+	active := k.gate.IsActive(ctx)
+
 	for _, lock := range locks {
 		lockRewardCoins := sdk.Coins{}
 		lockedAmt := lock.Coins.AmountOfNoDenomValidation(denom)
@@ -228,7 +236,14 @@ func (k Keeper) calculateAssetGaugeRewards(
 			minTokenRequired, ok := minDistrValueCache.denomToMinValueMap[coin.Denom]
 			if !ok {
 				// get the minimal amount allowed for distribution for this coin
-				minAmtForNewCoin, err := k.tk.CalcBaseInCoin(ctx, minDistrValueCache.minDistrValue, coin.Denom)
+				minAmtForNewCoin, err := k.calcMinValueForDenom(ctx, minDistrValueCache.minDistrValue, coin.Denom, active)
+				if errors.Is(err, errCalcBaseInCoin) {
+					// the coin is left in the gauge rather than forwarded to txfees: the amount which made the
+					// calculation blow up is exactly the amount nothing downstream can handle either
+					k.Logger(ctx).Error("Minimal value for denom.", "denom", coin.Denom, "error", err)
+					minDistrValueCache.denomToMinValueMap[coin.Denom] = math.OneInt().Neg()
+					continue
+				}
 				if err != nil {
 					k.Logger(ctx).Debug("failed to calculate minimal value for denom", "denom", coin.Denom, "error", err)
 					minDistrValueCache.denomToMinValueMap[coin.Denom] = math.OneInt().Neg()
@@ -253,7 +268,12 @@ func (k Keeper) calculateAssetGaugeRewards(
 			// reward for the lock: (lock_amount / total_lock_amount) * (rewards / remain_epochs)
 			// to minimize truncation effects, we use
 			// (lock_amount * rewards) / (total_lock_amount * remain_epochs)
-			amt := lockedAmt.Mul(coin.Amount).ToLegacyDec().QuoInt(lockSum).QuoInt64(remainEpochs).TruncateInt()
+			var amt math.Int
+			if active {
+				amt = lockRewardAmt(lockedAmt, coin.Amount, lockSum, remainEpochs)
+			} else {
+				amt = lockedAmt.Mul(coin.Amount).ToLegacyDec().QuoInt(lockSum).QuoInt64(remainEpochs).TruncateInt()
+			}
 
 			// Check if the amount is worth distributing based on the minimum distribution value
 			if amt.LT(minTokenRequired) {
@@ -281,6 +301,37 @@ func (k Keeper) calculateAssetGaugeRewards(
 	}
 
 	return totalDistrCoins, nil
+}
+
+// lockRewardAmt is floor(lockedAmt * coinAmount / (lockSum * remainEpochs)), the same number the nested truncating
+// divisions of the original expression produce, but computed without math.Int's 256 bit ceiling: anyone can donate
+// an arbitrarily large amount of a worthless denom to a gauge, and an overflow panic here halts the chain.
+// The result never exceeds coinAmount, because a single lock is part of the lock sum.
+func lockRewardAmt(lockedAmt, coinAmount, lockSum math.Int, remainEpochs int64) math.Int {
+	num := new(big.Int).Mul(lockedAmt.BigInt(), coinAmount.BigInt())
+	den := new(big.Int).Mul(lockSum.BigInt(), big.NewInt(remainEpochs))
+	return math.NewIntFromBigInt(num.Quo(num, den))
+}
+
+// CalcBaseInCoin is in the osmosis fork and panics on a Dec overflow for a denom pooled in an absurd amount. It is
+// called from the streamer's EndBlock, where a panic halts the chain.
+func (k Keeper) calcMinValueForDenom(ctx sdk.Context, minValue sdk.Coin, denom string, active bool) (c sdk.Coin, err error) {
+	if !active {
+		return k.tk.CalcBaseInCoin(ctx, minValue, denom)
+	}
+
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if _, ok := r.(storetypes.ErrorOutOfGas); ok {
+			panic(r)
+		}
+		err = fmt.Errorf("%w: %v", errCalcBaseInCoin, r)
+	}()
+
+	return k.tk.CalcBaseInCoin(ctx, minValue, denom)
 }
 
 // GetDistributeToBaseLocks takes a gauge along with cached period locks by denom and returns locks that must be distributed to

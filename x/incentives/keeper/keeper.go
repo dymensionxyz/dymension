@@ -11,6 +11,7 @@ import (
 	"github.com/osmosis-labs/osmosis/v15/osmoutils"
 	epochtypes "github.com/osmosis-labs/osmosis/v15/x/epochs/types"
 
+	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	"github.com/dymensionxyz/dymension/v3/x/incentives/types"
 )
 
@@ -26,6 +27,7 @@ type Keeper struct {
 	rk        types.RollappKeeper
 	sk        types.SequencerKeeper
 	spk       types.SponsorshipKeeper
+	gate      activation.Gate
 	authority string
 }
 
@@ -40,6 +42,7 @@ func NewKeeper(
 	rk types.RollappKeeper,
 	sk types.SequencerKeeper,
 	spk types.SponsorshipKeeper,
+	gate activation.Gate,
 	authority string,
 ) *Keeper {
 	return &Keeper{
@@ -52,6 +55,7 @@ func NewKeeper(
 		rk:        rk,
 		sk:        sk,
 		spk:       spk,
+		gate:      gate,
 		authority: authority,
 	}
 }
