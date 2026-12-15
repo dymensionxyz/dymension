@@ -85,6 +85,7 @@ import (
 	circuittypes "cosmossdk.io/x/circuit/types"
 	bridgingfeekeeper "github.com/dymensionxyz/dymension/v3/x/bridgingfee/keeper"
 	bridgingfeetypes "github.com/dymensionxyz/dymension/v3/x/bridgingfee/types"
+	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	delayedackmodule "github.com/dymensionxyz/dymension/v3/x/delayedack"
 	delayedackkeeper "github.com/dymensionxyz/dymension/v3/x/delayedack/keeper"
 	delayedacktypes "github.com/dymensionxyz/dymension/v3/x/delayedack/types"
@@ -189,6 +190,8 @@ type AppKeepers struct {
 	BridgingFeeKeeper bridgingfeekeeper.Keeper
 	Forward           *forward.Forward
 
+	ActivationGate activation.Gate
+
 	// keys to access the substores
 	keys    map[string]*storetypes.KVStoreKey
 	tkeys   map[string]*storetypes.TransientStoreKey
@@ -214,6 +217,12 @@ func (a *AppKeepers) InitKeepers(
 	homePath := cast.ToString(appOpts.Get(flags.FlagHome))
 	tracer := cast.ToString(appOpts.Get(ethflags.EVMTracer))
 	invCheckPeriod := cast.ToUint(appOpts.Get(server.FlagInvCheckPeriod))
+
+	// the gate is held by keepers which are built before the circuit breaker keeper, so it reads the disable list
+	// through a closure instead of capturing it here
+	a.ActivationGate = activation.NewGate(func() activation.DisableList {
+		return a.CircuitBreakerKeeper.DisableList
+	})
 
 	// init keepers
 	a.ParamsKeeper = initParamsKeeper(appCodec, legacyAmino, a.keys[paramstypes.StoreKey], a.tkeys[paramstypes.TStoreKey])
@@ -525,6 +534,7 @@ func (a *AppKeepers) InitKeepers(
 		a.IBCKeeper.ChannelKeeper,
 		a.IBCKeeper.ChannelKeeper,
 		&a.EIBCKeeper,
+		a.ActivationGate,
 	)
 
 	a.EIBCKeeper.SetDelayedAckKeeper(a.DelayedAckKeeper)

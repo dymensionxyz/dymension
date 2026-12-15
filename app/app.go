@@ -267,6 +267,7 @@ func New(
 		RollappKeeper:          *app.RollappKeeper,
 		LightClientKeeper:      &app.LightClientKeeper,
 		CircuitKeeper:          &app.CircuitBreakerKeeper,
+		ActivationGate:         app.ActivationGate,
 	})
 	if err != nil {
 		panic(fmt.Errorf("failed to create ante handler: %w", err))
@@ -306,6 +307,7 @@ func (app *App) PreBlocker(ctx sdk.Context, _ *abci.RequestFinalizeBlock) (*sdk.
 
 // BeginBlocker application updates every begin block
 func (app *App) BeginBlocker(ctx sdk.Context) (sdk.BeginBlock, error) {
+	app.ActivationGate.MaybeActivate(ctx)
 	return app.mm.BeginBlock(ctx)
 }
 

@@ -7,6 +7,7 @@ import (
 	ibckeeper "github.com/cosmos/ibc-go/v8/modules/core/keeper"
 	ethante "github.com/evmos/ethermint/app/ante"
 
+	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	lightclientkeeper "github.com/dymensionxyz/dymension/v3/x/lightclient/keeper"
 	rollappkeeper "github.com/dymensionxyz/dymension/v3/x/rollapp/keeper"
 
@@ -36,6 +37,7 @@ type HandlerOptions struct {
 	RollappKeeper     rollappkeeper.Keeper
 	LightClientKeeper *lightclientkeeper.Keeper
 	CircuitKeeper     circuitante.CircuitBreaker
+	ActivationGate    activation.Gate
 }
 
 func (options HandlerOptions) validate() error {
@@ -62,6 +64,9 @@ func (options HandlerOptions) validate() error {
 	}
 	if options.CircuitKeeper == nil {
 		return errorsmod.Wrap(errortypes.ErrLogic, "circuit breaker keeper is required for AnteHandler")
+	}
+	if !options.ActivationGate.IsSet() {
+		return errorsmod.Wrap(errortypes.ErrLogic, "activation gate is required for AnteHandler")
 	}
 	return nil
 }

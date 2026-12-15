@@ -13,6 +13,7 @@ import (
 	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
 
 	"github.com/dymensionxyz/dymension/v3/internal/collcompat"
+	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	"github.com/dymensionxyz/dymension/v3/x/delayedack/types"
 	rollapptypes "github.com/dymensionxyz/dymension/v3/x/rollapp/types"
 )
@@ -37,6 +38,8 @@ type Keeper struct {
 	channelKeeper types.ChannelKeeper
 	types.EIBCKeeper
 
+	gate activation.Gate
+
 	// TODO: refac https://github.com/dymensionxyz/dymension/issues/1849
 	completionHooks map[string]CompletionHookInstance
 }
@@ -50,12 +53,14 @@ func NewKeeper(
 	ics4Wrapper porttypes.ICS4Wrapper,
 	channelKeeper types.ChannelKeeper,
 	eibcKeeper types.EIBCKeeper,
+	gate activation.Gate,
 ) *Keeper {
 	return &Keeper{
 		cdc:                   cdc,
 		storeKey:              storeKey,
 		channelKeeperStoreKey: channelKeeperStoreKey,
 		authority:             authority,
+		gate:                  gate,
 		pendingPacketsByAddress: collections.NewKeySet(
 			collections.NewSchemaBuilder(collcompat.NewKVStoreService(storeKey)),
 			collections.NewPrefix(types.PendingPacketsByAddressKeyPrefix),

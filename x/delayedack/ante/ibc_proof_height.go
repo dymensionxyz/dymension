@@ -9,13 +9,16 @@ import (
 	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
 	"github.com/dymensionxyz/gerr-cosmos/gerrc"
 
+	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	common "github.com/dymensionxyz/dymension/v3/x/common/types"
 )
 
-type IBCProofHeightDecorator struct{}
+type IBCProofHeightDecorator struct {
+	gate activation.Gate
+}
 
-func NewIBCProofHeightDecorator() IBCProofHeightDecorator {
-	return IBCProofHeightDecorator{}
+func NewIBCProofHeightDecorator(gate activation.Gate) IBCProofHeightDecorator {
+	return IBCProofHeightDecorator{gate: gate}
 }
 
 func (rrd IBCProofHeightDecorator) InnerCallback(ctx sdk.Context, m sdk.Msg, simulate bool, depth int) (sdk.Context, error) {
@@ -53,6 +56,14 @@ func (rrd IBCProofHeightDecorator) InnerCallback(ctx sdk.Context, m sdk.Msg, sim
 		)
 	default:
 		return ctx, nil
+	}
+
+	// a msg which is only nested (e.g. inside a proposal) is still visited here, so without this check it could
+	// override the height of a msg which actually executes, and shorten the packet's dispute period
+	if rrd.gate.IsActive(ctx) {
+		if existing, ok := PacketProofHeightFromCtx(ctx, packetId); ok && existing != height {
+			return ctx, errorsmod.Wrapf(gerrc.ErrInvalidArgument, "packet appears twice in tx with different proof heights: packetID: %s", packetId)
+		}
 	}
 
 	ctx = CtxWithPacketProofHeight(ctx, packetId, height)
