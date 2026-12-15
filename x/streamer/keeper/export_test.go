@@ -25,8 +25,3 @@ func (k Keeper) GetStreamRefs(ctx sdk.Context, key []byte) []uint64 {
 func (k Keeper) MoveUpcomingStreamToActiveStream(ctx sdk.Context, stream types.Stream) error {
 	return k.moveUpcomingStreamToActiveStream(ctx, stream)
 }
-
-// MoveActiveStreamToFinishedStream moves a stream that has completed its distribution from an active to a finished status.
-func (k Keeper) MoveActiveStreamToFinishedStream(ctx sdk.Context, stream types.Stream) error {
-	return k.moveActiveStreamToFinishedStream(ctx, stream)
-}

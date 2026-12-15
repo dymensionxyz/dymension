@@ -294,9 +294,9 @@ func (k Keeper) TerminateStream(ctx sdk.Context, streamID uint64) error {
 	}
 
 	if stream.IsActiveStream(ctx.BlockTime()) {
-		return k.moveActiveStreamToFinishedStream(ctx, *stream)
+		return k.MoveActiveStreamToFinishedStream(ctx, *stream)
 	} else if stream.IsUpcomingStream(ctx.BlockTime()) {
-		return k.moveUpcomingStreamToFinishedStream(ctx, *stream)
+		return k.MoveUpcomingStreamToFinishedStream(ctx, *stream)
 	} else {
 		return fmt.Errorf("stream %d is not active or upcoming", streamID)
 	}

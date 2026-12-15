@@ -50,7 +50,7 @@ func (k Keeper) UpdateStreamAtEpochEnd(ctx sdk.Context, stream types.Stream) (ty
 
 	// Check if stream has completed its distribution. This is a post factum check.
 	if stream.FilledEpochs >= stream.NumEpochsPaidOver {
-		err := k.moveActiveStreamToFinishedStream(ctx, stream)
+		err := k.MoveActiveStreamToFinishedStream(ctx, stream)
 		if err != nil {
 			return types.Stream{}, fmt.Errorf("move active stream to finished stream: %w", err)
 		}
@@ -133,13 +133,13 @@ func (k Keeper) moveUpcomingStreamToActiveStream(ctx sdk.Context, stream types.S
 	return nil
 }
 
-// moveUpcomingStreamToFinishedStream moves a stream that is still upcoming to a finished status.
-func (k Keeper) moveUpcomingStreamToFinishedStream(ctx sdk.Context, stream types.Stream) error {
+// MoveUpcomingStreamToFinishedStream moves a stream that is still upcoming to a finished status.
+func (k Keeper) MoveUpcomingStreamToFinishedStream(ctx sdk.Context, stream types.Stream) error {
 	return k.moveStreamToFinishedStream(ctx, stream, types.KeyPrefixUpcomingStreams)
 }
 
-// moveActiveStreamToFinishedStream moves a stream that has completed its distribution from an active to a finished status.
-func (k Keeper) moveActiveStreamToFinishedStream(ctx sdk.Context, stream types.Stream) error {
+// MoveActiveStreamToFinishedStream moves a stream that has completed its distribution from an active to a finished status.
+func (k Keeper) MoveActiveStreamToFinishedStream(ctx sdk.Context, stream types.Stream) error {
 	return k.moveStreamToFinishedStream(ctx, stream, types.KeyPrefixActiveStreams)
 }
 
