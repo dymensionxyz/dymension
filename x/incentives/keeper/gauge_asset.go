@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"cosmossdk.io/math"
-	storetypes "cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
 	"github.com/dymensionxyz/dymension/v3/x/incentives/types"
 	lockuptypes "github.com/dymensionxyz/dymension/v3/x/lockup/types"
+	"github.com/osmosis-labs/osmosis/v15/osmoutils"
 	txfeestypes "github.com/osmosis-labs/osmosis/v15/x/txfees/types"
 )
 
@@ -224,7 +224,8 @@ func (k Keeper) calculateAssetGaugeRewards(
 
 	totalDistrCoins := sdk.NewCoins()
 
-	// read once: distribution runs over every lock of every gauge, and the gate cannot change mid block
+	// read once per gauge: the loops below run over every lock and every reward coin of this gauge, and the gate
+	// cannot change mid block
 	active := k.gate.IsActive(ctx)
 
 	for _, lock := range locks {
@@ -238,9 +239,9 @@ func (k Keeper) calculateAssetGaugeRewards(
 				// get the minimal amount allowed for distribution for this coin
 				minAmtForNewCoin, err := k.calcMinValueForDenom(ctx, minDistrValueCache.minDistrValue, coin.Denom, active)
 				if errors.Is(err, errCalcBaseInCoin) {
-					// the coin is left in the gauge rather than forwarded to txfees: the amount which made the
-					// calculation blow up is exactly the amount nothing downstream can handle either
-					k.Logger(ctx).Error("Minimal value for denom.", "denom", coin.Denom, "error", err)
+					// the coin is left in the gauge rather than forwarded to txfees: the pool reserves which made
+					// the price lookup blow up are exactly what nothing downstream can price either
+					k.Logger(ctx).Debug("Minimal value for denom.", "denom", coin.Denom, "error", err)
 					minDistrValueCache.denomToMinValueMap[coin.Denom] = math.OneInt().Neg()
 					continue
 				}
@@ -325,7 +326,8 @@ func (k Keeper) calcMinValueForDenom(ctx sdk.Context, minValue sdk.Coin, denom s
 		if r == nil {
 			return
 		}
-		if _, ok := r.(storetypes.ErrorOutOfGas); ok {
+		// out of gas says something about the caller's gas meter, not about the coin, so it must keep unwinding
+		if outOfGas, _ := osmoutils.IsOutOfGasError(r); outOfGas {
 			panic(r)
 		}
 		err = fmt.Errorf("%w: %v", errCalcBaseInCoin, r)
