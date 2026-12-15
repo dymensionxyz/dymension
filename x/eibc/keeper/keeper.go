@@ -15,6 +15,7 @@ import (
 	"github.com/dymensionxyz/dymension/v3/internal/collcompat"
 	"github.com/dymensionxyz/sdk-utils/utils/uevent"
 
+	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	commontypes "github.com/dymensionxyz/dymension/v3/x/common/types"
 
 	"github.com/dymensionxyz/dymension/v3/x/eibc/types"
@@ -30,6 +31,8 @@ type (
 		bk        types.BankKeeper
 		dack      types.DelayedAckKeeper
 		rk        types.RollappKeeper
+		pfm       types.PacketForwardKeeper
+		gate      activation.Gate
 		Schema    collections.Schema
 		LPs       LPs
 		authority string
@@ -44,6 +47,8 @@ func NewKeeper(
 	bankKeeper types.BankKeeper,
 	delayedAckKeeper types.DelayedAckKeeper,
 	rk types.RollappKeeper,
+	pfm types.PacketForwardKeeper,
+	gate activation.Gate,
 	authority string,
 ) *Keeper {
 	service := collcompat.NewKVStoreService(storeKey)
@@ -63,6 +68,8 @@ func NewKeeper(
 		bk:        bankKeeper,
 		dack:      delayedAckKeeper,
 		rk:        rk,
+		pfm:       pfm,
+		gate:      gate,
 		Schema:    schema,
 		LPs:       lps,
 		authority: authority,

@@ -117,6 +117,15 @@ func GetEIBCMemo(memoS string) (dacktypes.EIBCMemo, error) {
 func (k Keeper) CreateDemandOrderOnErrAckOrTimeout(ctx sdk.Context, fungibleTokenPacketData transfertypes.FungibleTokenPacketData,
 	rollappPacket *commontypes.RollappPacket,
 ) (*types.DemandOrder, error) {
+	// The refund of a forwarded packet is paid by the middleware to the origin chain when the packet is finalized,
+	// not to the packet sender, so a fulfiller of such an order would pay the middleware's keyless intermediate
+	// account and never be repaid.
+	if k.gate.IsActive(ctx) && k.pfm.IsForwardedPacket(ctx,
+		rollappPacket.Packet.SourcePort, rollappPacket.Packet.SourceChannel, rollappPacket.Packet.Sequence) {
+		ctx.Logger().Debug("Skipped demand order creation for a forwarded packet.", "packet", rollappPacket.LogString())
+		return nil, nil
+	}
+
 	// Calculate the demand order price and validate it,
 	amt, _ := math.NewIntFromString(fungibleTokenPacketData.Amount) // guaranteed ok and positive by above validation
 

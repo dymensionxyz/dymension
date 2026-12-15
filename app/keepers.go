@@ -485,6 +485,8 @@ func (a *AppKeepers) InitKeepers(
 		a.DelayedAckKeeper,
 		a.RollappKeeper,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
+		packetForwardInFlight{storeKey: a.keys[packetforwardtypes.StoreKey]},
+		a.ActivationGate,
 	)
 
 	a.DymNSKeeper = dymnskeeper.NewKeeper(
