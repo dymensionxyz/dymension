@@ -27,4 +27,5 @@ var (
 	ErrOrderNotSettlementValidated = errorsmod.Register(ModuleName, 20, "demand order not settlement validated")
 	ErrRollappIdMismatch           = errorsmod.Register(ModuleName, 21, "rollapp ID mismatch")
 	ErrPriceMismatch               = errorsmod.Register(ModuleName, 22, "price mismatch")
+	ErrOrderRefundsForwardedPacket = gerrc.ErrFailedPrecondition.Wrap("order refunds a forwarded packet: the middleware refunds the origin chain itself and never repays a fulfiller")
 )

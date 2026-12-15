@@ -31,7 +31,7 @@ type (
 		bk        types.BankKeeper
 		dack      types.DelayedAckKeeper
 		rk        types.RollappKeeper
-		pfm       types.PacketForwardKeeper
+		pfm       types.ForwardedPacketChecker
 		gate      activation.Gate
 		Schema    collections.Schema
 		LPs       LPs
@@ -47,7 +47,7 @@ func NewKeeper(
 	bankKeeper types.BankKeeper,
 	delayedAckKeeper types.DelayedAckKeeper,
 	rk types.RollappKeeper,
-	pfm types.PacketForwardKeeper,
+	pfm types.ForwardedPacketChecker,
 	gate activation.Gate,
 	authority string,
 ) *Keeper {

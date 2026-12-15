@@ -28,9 +28,10 @@ type DelayedAckKeeper interface {
 	ValidateCompletionHook(info commontypes.CompletionHookCall) error
 }
 
-// PacketForwardKeeper reports whether a packet was sent by the packet forward middleware on behalf of an incoming
+// ForwardedPacketChecker reports whether a packet was sent by the packet forward middleware on behalf of an incoming
 // packet. Such a packet's sender is the middleware's keyless intermediate account, which can never repay a fulfiller.
-type PacketForwardKeeper interface {
+// It is not the middleware's keeper: the middleware exposes only a get-and-clear of that index.
+type ForwardedPacketChecker interface {
 	IsForwardedPacket(ctx sdk.Context, portID, channelID string, sequence uint64) bool
 }
 
