@@ -14,6 +14,7 @@ import (
 	clienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 	ibctesting "github.com/cosmos/ibc-go/v8/testing"
 	"github.com/dymensionxyz/dymension/v3/app/apptesting"
+	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	commontypes "github.com/dymensionxyz/dymension/v3/x/common/types"
 	delayedackkeeper "github.com/dymensionxyz/dymension/v3/x/delayedack/keeper"
 	delayedacktypes "github.com/dymensionxyz/dymension/v3/x/delayedack/types"
@@ -301,6 +302,116 @@ func (s *eibcForwardSuite) runFinalizeFwdTC(tc FinalizeFwdTC) {
 		extraCoin := sdk.NewCoin(ibcDenom, extra)
 		s.Require().Equal(ibcRecipientBalBefore.Add(extraCoin), ibcRecipientBalAfter)
 	}
+}
+
+// The completion hook spends from the balance of the transfer recipient, who is named by the packet sender.
+// If the underlying ibc transfer fails when the packet is finalized, the recipient was never credited, so running
+// the hook anyway would spend funds the recipient already had.
+func (s *eibcForwardSuite) TestFinalizeFwdHookSkippedOnFailedTransfer() {
+	s.Require().NoError(s.hubApp().CircuitBreakerKeeper.DisableList.Set(s.hubCtx(), activation.DoneMarker))
+	s.runFinalizeFwdHookOnFailedTransfer(true)
+}
+
+// The release is installed on validators one at a time, so until the gate opens the hook must still run on a failed
+// transfer, exactly as it did before the fix.
+func (s *eibcForwardSuite) TestFinalizeFwdHookRunsOnFailedTransferBeforeActivation() {
+	s.runFinalizeFwdHookOnFailedTransfer(false)
+}
+
+func (s *eibcForwardSuite) runFinalizeFwdHookOnFailedTransfer(active bool) {
+	p := s.dackK().GetParams(s.hubCtx())
+	p.BridgingFee = math.LegacyZeroDec()
+	s.dackK().SetParams(s.hubCtx(), p)
+
+	hookPayload := forwardtypes.NewHookForwardToIBC(
+		"channel-0",
+		"cosmos1qyqszqgpqyqszqgpqyqszqgpqyqszqgp",
+		uint64(time.Now().Add(time.Minute*5).UnixNano()), //nolint:gosec
+	)
+	hook, err := forwardtypes.NewHookForwardToIBCCall(hookPayload)
+	s.Require().NoError(err)
+	hookBz, err := proto.Marshal(hook)
+	s.Require().NoError(err)
+
+	amt := math.NewInt(200)
+	coin := sdk.NewCoin(sdk.DefaultBondDenom, amt)
+
+	// the hub previously escrowed the coin on its way to the rollapp, so returning it makes the hub unescrow
+	escrow := types.GetEscrowAddress(s.path.EndpointA.ChannelConfig.PortID, s.path.EndpointA.ChannelID)
+	apptesting.FundAccount(s.hubApp(), s.hubCtx(), escrow, sdk.NewCoins(coin))
+	s.hubApp().TransferKeeper.SetTotalEscrowForDenom(s.hubCtx(), coin)
+
+	trace := types.ParseDenomTrace(types.GetPrefixedDenom(
+		s.path.EndpointB.ChannelConfig.PortID,
+		s.path.EndpointB.ChannelID,
+		sdk.DefaultBondDenom,
+	))
+	s.rollappApp().TransferKeeper.SetDenomTrace(s.rollappCtx(), trace)
+	voucher := sdk.NewCoin(trace.IBCDenom(), amt)
+	// enough to send the voucher back twice, although only one of them can be paid out
+	apptesting.FundAccount(s.rollappApp(), s.rollappCtx(), s.rollappChain().SenderAccount.GetAddress(), sdk.NewCoins(voucher.AddAmount(amt)))
+
+	first := s.hubChain().SenderAccount.GetAddress()
+	victim := s.hubChain().SenderAccounts[1].SenderAccount.GetAddress()
+
+	s.rollappChain().NextBlock()
+	rolH := uint64(s.rollappCtx().BlockHeight()) //nolint:gosec
+	s.updateRollappState(rolH)
+
+	// both packets pass the speculative transfer check done when they arrive, because the escrow is
+	// only drained once the first of them is finalized
+	eibcFee := "100" // arbitrary, shouldn't have an effect because we don't fulfil
+	s.sendVoucherToHub(voucher, first.String(), "")
+	s.sendVoucherToHub(voucher, victim.String(), delayedacktypes.CreateMemo(eibcFee, hookBz))
+
+	rolH = uint64(s.rollappCtx().BlockHeight()) //nolint:gosec
+	_, err = s.finalizeRollappState(1, rolH)
+	s.Require().NoError(err)
+
+	s.finalizeRollappPacketsByAddress(first.String())
+	s.Require().True(s.hubApp().BankKeeper.SpendableCoins(s.hubCtx(), escrow).IsZero())
+
+	victimBalBefore := s.hubApp().BankKeeper.SpendableCoins(s.hubCtx(), victim)
+	evts := s.finalizeRollappPacketsByAddress(victim.String())
+
+	ack, err := ibctesting.ParseAckFromEvents(evts.ToABCIEvents())
+	s.Require().NoError(err)
+	s.Require().Contains(string(ack), "error", "the transfer should have failed")
+
+	victimBalAfter := s.hubApp().BankKeeper.SpendableCoins(s.hubCtx(), victim)
+	_, fwdErr := parseFwdErrFromEvents(evts.ToABCIEvents())
+
+	if active {
+		s.Require().Equal(victimBalBefore, victimBalAfter, "victim must not be charged for a transfer they never received")
+		s.Require().ErrorIs(fwdErr, gerrc.ErrNotFound, "completion hook must not run when the transfer failed")
+		return
+	}
+
+	s.Require().NoError(fwdErr, "before activation the completion hook still runs on a failed transfer")
+	s.Require().Equal(
+		victimBalBefore.Sub(coin).String(),
+		victimBalAfter.String(),
+		"before activation the victim is still charged, which is what the fix addresses",
+	)
+}
+
+// sends a voucher back to the hub, where it is delayed (so no ack is relayed back)
+func (s *eibcForwardSuite) sendVoucherToHub(voucher sdk.Coin, receiver string, memo string) {
+	msg := types.NewMsgTransfer(
+		s.path.EndpointB.ChannelConfig.PortID,
+		s.path.EndpointB.ChannelID,
+		voucher,
+		s.rollappSender(),
+		receiver,
+		clienttypes.NewHeight(100, 110),
+		0,
+		memo,
+	)
+	res, err := s.rollappChain().SendMsgs(msg)
+	s.Require().NoError(err)
+	packet, err := ibctesting.ParsePacketFromEvents(res.GetEvents())
+	s.Require().NoError(err)
+	s.Require().Error(s.path.RelayPacket(packet))
 }
 
 const (

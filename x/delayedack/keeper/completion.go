@@ -72,6 +72,12 @@ func (k Keeper) finalizeOnRecv(ctx sdk.Context, ibc porttypes.IBCModule, p *comm
 		}
 	}
 
+	// the hook spends the budget from the recipient's own balance, so it must not run unless the transfer
+	// actually credited them
+	if k.gate.IsActive(ctx) && (ack == nil || !ack.Success()) {
+		return nil
+	}
+
 	return k.finalizeCompletionHook(ctx, p)
 }
 
