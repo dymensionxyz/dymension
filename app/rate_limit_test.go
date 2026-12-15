@@ -161,8 +161,8 @@ func TestRateLimitEpochAdvancesAfterActivation(t *testing.T) {
 	require.Equal(t, math.ZeroInt(), outflowOf(t, a, ctx, rlChannel))
 	require.Equal(t, math.NewInt(700), outflowOf(t, a, ctx, rlChannel24))
 
-	// walk to epoch 24; the daily quota must survive every boundary before it
-	// strictly past the 00:00 boundary which opens epoch 24
+	// farFuture is strictly past the 00:00 boundary which opens epoch 24. The loop walks the epoch up to that
+	// boundary, and the daily quota has to survive every boundary it crosses on the way.
 	farFuture := rlStart.Truncate(time.Hour).Add(14*time.Hour + 30*time.Minute)
 	for h := int64(4); a.RateLimitingKeeper.GetHourEpoch(ctx).EpochNumber < 24; h++ {
 		require.Equal(t, math.NewInt(700), outflowOf(t, a, ctx, rlChannel24),
@@ -175,6 +175,94 @@ func TestRateLimitEpochAdvancesAfterActivation(t *testing.T) {
 	require.Equal(t, uint64(24), epoch.EpochNumber)
 	require.Equal(t, rlStart.Truncate(time.Hour).Add(14*time.Hour), epoch.EpochStartTime.UTC())
 	require.Equal(t, math.ZeroInt(), outflowOf(t, a, ctx, rlChannel24))
+}
+
+// rlCatchUpCap mirrors the production iteration cap of the catch-up loop, hours in ten years.
+const rlCatchUpCap = 10 * 365 * 24
+
+// A gap in block time, from a halt or from the re-seed step having been discarded, is caught up inside one block.
+// The module advances the epoch by one hour per call and resets, on each hour it lands on, the quotas whose duration
+// in hours divides that epoch number: so the gap costs each quota at most one reset per window of its own which the
+// gap crossed, not one per block and not one per hour.
+func TestRateLimitEpochCatchesUpInOneBlock(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		gapHours       uint64
+		dailyOutflow   math.Int
+		dailyReasoning string
+	}{
+		{
+			name:           "gap crossing two daily windows",
+			gapHours:       50,
+			dailyOutflow:   math.ZeroInt(),
+			dailyReasoning: "epochs 24 and 48 are crossed, so the daily quota is reset",
+		},
+		{
+			name:           "gap crossing no daily window",
+			gapHours:       10,
+			dailyOutflow:   math.NewInt(700),
+			dailyReasoning: "no epoch number in 11..20 divides by 24, so the daily quota is untouched",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := apptesting.Setup(t)
+			ctx := rlBaseCtx(a)
+
+			armGate(t, a, ctx, 1)
+			beginBlock(t, a, ctx, 1, rlStart)
+
+			setRateLimit(a, ctx, rlChannel, 1, math.NewInt(500))
+			setRateLimit(a, ctx, rlChannel24, 24, math.NewInt(700))
+
+			beginBlock(t, a, ctx, 2, rlStart.Add(time.Duration(tc.gapHours)*time.Hour)) //nolint:gosec // test constant
+
+			epoch := a.RateLimitingKeeper.GetHourEpoch(ctx)
+			require.Equal(t, rlStartHourNo+tc.gapHours, epoch.EpochNumber, "the whole gap is caught up in one block")
+			require.Equal(t, rlStart.Truncate(time.Hour).Add(time.Duration(tc.gapHours)*time.Hour), epoch.EpochStartTime.UTC()) //nolint:gosec // test constant
+			require.Equal(t, int64(2), epoch.EpochStartHeight)
+			require.Equal(t, math.ZeroInt(), outflowOf(t, a, ctx, rlChannel))
+			require.Equal(t, tc.dailyOutflow, outflowOf(t, a, ctx, rlChannel24), tc.dailyReasoning)
+		})
+	}
+}
+
+// A stored epoch of zero duration never catches up: its end time is its start time, so every call advances it again.
+// The cap is what stops that from spinning the block forever.
+func TestRateLimitEpochCatchUpStopsAtCap(t *testing.T) {
+	a := apptesting.Setup(t)
+	ctx := rlBaseCtx(a)
+
+	armGate(t, a, ctx, 1)
+	beginBlock(t, a, ctx, 1, rlStart)
+
+	epoch := a.RateLimitingKeeper.GetHourEpoch(ctx)
+	epoch.Duration = 0
+	a.RateLimitingKeeper.SetHourEpoch(ctx, epoch)
+
+	beginBlock(t, a, ctx, 2, rlStart.Add(time.Minute))
+
+	require.Equal(t, epoch.EpochNumber+rlCatchUpCap, a.RateLimitingKeeper.GetHourEpoch(ctx).EpochNumber)
+}
+
+// The re-seed needs a block time to aim the epoch at. Without one it fails, and the activation goes ahead with the
+// epoch left stale: the catch-up loop then walks it forward from wherever it was.
+func TestRateLimitReseedRejectsZeroBlockTime(t *testing.T) {
+	a := apptesting.Setup(t)
+	ctx := a.NewContextLegacy(false, cometbftproto.Header{
+		Height:  1,
+		ChainID: apptesting.TestChainID,
+	})
+	require.True(t, ctx.BlockTime().IsZero())
+
+	stale := a.RateLimitingKeeper.GetHourEpoch(ctx)
+	armGate(t, a, ctx, 1)
+
+	var errs []string
+	a.ActivationGate.MaybeActivate(ctx.WithLogger(errorRecorder{Logger: ctx.Logger(), errs: &errs}))
+
+	require.Equal(t, []string{"Activation step discarded."}, errs)
+	require.True(t, a.ActivationGate.IsActive(ctx), "a discarded step must not hold the rules back")
+	require.Equal(t, stale, a.RateLimitingKeeper.GetHourEpoch(ctx))
 }
 
 // The limiter is the transfer keeper's ICS4 wrapper, so this is the arm of the wrapper which every ICS20 send runs
