@@ -40,7 +40,7 @@ func TestHandleMsgChannelOpenAck(t *testing.T) {
 	ibcchannelKeeper := NewMockIBCChannelKeeper(testConnections)
 	keeper.SetCanonicalClient(ctx, keepertest.DefaultRollapp, keepertest.CanonClientID)
 	keeper.SetCanonicalClient(ctx, "rollapp-no-canon-channel", "keepertest.CanonClientID-2")
-	ibcMsgDecorator := lightclientkeeper.NewIBCMessagesDecorator(*keeper, ibcclientKeeper, ibcchannelKeeper, rollappKeeper)
+	ibcMsgDecorator := lightclientkeeper.NewIBCMessagesDecorator(*keeper, ibcclientKeeper, ibcchannelKeeper, rollappKeeper, testGate(false))
 	testCases := []struct {
 		name     string
 		inputMsg ibcchanneltypes.MsgChannelOpenAck

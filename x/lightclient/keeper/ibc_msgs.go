@@ -5,6 +5,8 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	ibcclienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 	ibcchanneltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
+
+	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	"github.com/dymensionxyz/dymension/v3/x/lightclient/types"
 )
 
@@ -13,6 +15,7 @@ type IBCMessagesDecorator struct {
 	ibcChannelKeeper types.IBCChannelKeeperExpected
 	raK              types.RollappKeeperExpected
 	k                Keeper
+	gate             activation.Gate
 }
 
 func NewIBCMessagesDecorator(
@@ -20,12 +23,14 @@ func NewIBCMessagesDecorator(
 	ibcClient types.IBCClientKeeperExpected,
 	ibcChannel types.IBCChannelKeeperExpected,
 	rk types.RollappKeeperExpected,
+	gate activation.Gate,
 ) IBCMessagesDecorator {
 	return IBCMessagesDecorator{
 		ibcClientKeeper:  ibcClient,
 		ibcChannelKeeper: ibcChannel,
 		raK:              rk,
 		k:                k,
+		gate:             gate,
 	}
 }
 

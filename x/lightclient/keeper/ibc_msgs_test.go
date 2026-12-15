@@ -3,6 +3,7 @@ package keeper_test
 import (
 	"context"
 
+	"cosmossdk.io/collections"
 	"cosmossdk.io/store/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	channeltypes "github.com/cosmos/ibc-go/v8/modules/core/04-channel/types"
@@ -10,8 +11,34 @@ import (
 
 	ibcclienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 	ibcconnectiontypes "github.com/cosmos/ibc-go/v8/modules/core/03-connection/types"
+	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 	rollapptypes "github.com/dymensionxyz/dymension/v3/x/rollapp/types"
 )
+
+// these unit tests build the keeper from mocks, so there is no circuit breaker store to hold the gate's marker
+type mockDisableList map[string]bool
+
+func (m mockDisableList) Has(_ context.Context, key string) (bool, error) { return m[key], nil }
+
+func (m mockDisableList) Set(_ context.Context, key string) error { m[key] = true; return nil }
+
+func (m mockDisableList) Walk(_ context.Context, _ collections.Ranger[string], walkFunc func(key string) (bool, error)) error {
+	for k := range m {
+		stop, err := walkFunc(k)
+		if stop || err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func testGate(active bool) activation.Gate {
+	list := mockDisableList{}
+	if active {
+		list[activation.DoneMarker] = true
+	}
+	return activation.NewGate(func() activation.DisableList { return list })
+}
 
 type MockRollappKeeper struct {
 	rollapps   map[string]rollapptypes.Rollapp

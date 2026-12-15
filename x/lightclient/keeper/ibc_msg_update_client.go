@@ -43,7 +43,12 @@ func (i IBCMessagesDecorator) HandleMsgUpdateClient(ctx sdk.Context, msg *ibccli
 		// this should not occur on any chain, regardless of being a rollapp or not
 		return err
 	}
-	if errorsmod.IsOf(err, gerrc.ErrNotFound) {
+	// A sequencer record is created from any ed25519 key with no proof of possession and is never deleted, so a
+	// proposer address found in the global sequencer table only means something when the client under update is a
+	// client of that sequencer's own rollapp. Otherwise anyone could register a foreign chain's validator key and
+	// block every update of that chain's client.
+	foreignClient := err == nil && i.gate.IsActive(ctx) && !i.clientOfRollapp(ctx, msg.ClientId, seq.RollappId)
+	if errorsmod.IsOf(err, gerrc.ErrNotFound) || foreignClient {
 		if !canonical {
 			// not from sequencer, and not canonical - it's not interesting
 			return nil
@@ -94,6 +99,18 @@ func (i IBCMessagesDecorator) HandleMsgUpdateClient(ctx sdk.Context, msg *ibccli
 	}
 
 	return nil
+}
+
+func (i IBCMessagesDecorator) clientOfRollapp(ctx sdk.Context, clientID, rollappID string) bool {
+	cs, ok := i.ibcClientKeeper.GetClientState(ctx, clientID)
+	if !ok {
+		return false
+	}
+	tmCS, ok := cs.(*ibctm.ClientState)
+	if !ok {
+		return false
+	}
+	return tmCS.ChainId == rollappID
 }
 
 func (i IBCMessagesDecorator) getSequencer(ctx sdk.Context, header *ibctm.Header) (sequencertypes.Sequencer, error) {

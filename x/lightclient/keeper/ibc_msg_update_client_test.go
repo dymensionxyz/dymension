@@ -1,12 +1,15 @@
 package keeper_test
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
+	cmtcrypto "github.com/cometbft/cometbft/crypto/ed25519"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	comettypes "github.com/cometbft/cometbft/types"
 	cryptocodec "github.com/cosmos/cosmos-sdk/crypto/codec"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	ibcclienttypes "github.com/cosmos/ibc-go/v8/modules/core/02-client/types"
 	"github.com/cosmos/ibc-go/v8/modules/core/exported"
 	ibcsolomachine "github.com/cosmos/ibc-go/v8/modules/light-clients/06-solomachine"
@@ -58,6 +61,14 @@ func ConvertValidatorSet(src *comettypes.ValidatorSet) *cmtproto.ValidatorSet {
 }
 
 func TestHandleMsgUpdateClientGood(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		t.Run("gate active: "+strconv.FormatBool(active), func(t *testing.T) {
+			handleMsgUpdateClientGood(t, active)
+		})
+	}
+}
+
+func handleMsgUpdateClientGood(t *testing.T, gateActive bool) {
 	k, ctx := keepertest.LightClientKeeper(t)
 	testClientStates := map[string]exported.ClientState{
 		"non-tm-client-id": &ibcsolomachine.ClientState{},
@@ -121,7 +132,7 @@ func TestHandleMsgUpdateClientGood(t *testing.T) {
 	ibcclientKeeper := NewMockIBCClientKeeper(testClientStates)
 	ibcchannelKeeper := NewMockIBCChannelKeeper(nil)
 	rollappKeeper := NewMockRollappKeeper(rollapps, stateInfos)
-	ibcMsgDecorator := keeper.NewIBCMessagesDecorator(*k, ibcclientKeeper, ibcchannelKeeper, rollappKeeper)
+	ibcMsgDecorator := keeper.NewIBCMessagesDecorator(*k, ibcclientKeeper, ibcchannelKeeper, rollappKeeper, testGate(gateActive))
 	clientMsg, err := ibcclienttypes.PackClientMessage(&header)
 	require.NoError(t, err)
 	msg := &ibcclienttypes.MsgUpdateClient{
@@ -131,6 +142,78 @@ func TestHandleMsgUpdateClientGood(t *testing.T) {
 	}
 	err = ibcMsgDecorator.HandleMsgUpdateClient(ctx, msg)
 	require.NoError(t, err)
+}
+
+// A sequencer may be registered with any ed25519 key, including a foreign chain's validator key. Before the gate
+// opens that squatted key blocks every update of the foreign chain's client; after it, the sequencer only counts
+// for clients of its own rollapp.
+func TestHandleMsgUpdateClientSquattedProposerOnForeignClient(t *testing.T) {
+	const foreignClient = "07-tendermint-10"
+
+	newMsg := func(t *testing.T, proposer []byte, vs *cmtproto.ValidatorSet) *ibcclienttypes.MsgUpdateClient {
+		t.Helper()
+		header := ibctm.Header{
+			SignedHeader: &cmtproto.SignedHeader{
+				Header: &cmtproto.Header{
+					AppHash:            []byte("appHash"),
+					ProposerAddress:    proposer,
+					Time:               time.Unix(1724392989, 0),
+					ValidatorsHash:     keepertest.Alice.MustValsetHash(),
+					NextValidatorsHash: keepertest.Alice.MustValsetHash(),
+					Height:             5,
+				},
+				Commit: &cmtproto.Commit{},
+			},
+			ValidatorSet:  vs,
+			TrustedHeight: ibcclienttypes.MustParseHeight("1-1"),
+		}
+		clientMsg, err := ibcclienttypes.PackClientMessage(&header)
+		require.NoError(t, err)
+		return &ibcclienttypes.MsgUpdateClient{ClientId: foreignClient, ClientMessage: clientMsg, Signer: "relayerAddr"}
+	}
+
+	newDecorator := func(t *testing.T, gateActive bool) (keeper.IBCMessagesDecorator, sdk.Context) {
+		t.Helper()
+		k, ctx := keepertest.LightClientKeeper(t)
+		clientStates := map[string]exported.ClientState{
+			foreignClient: &ibctm.ClientState{ChainId: "noble-1"},
+		}
+		rollapps := map[string]rollapptypes.Rollapp{
+			keepertest.DefaultRollapp: {
+				RollappId: keepertest.DefaultRollapp,
+				Revisions: []rollapptypes.Revision{{Number: 1}},
+			},
+		}
+		dec := keeper.NewIBCMessagesDecorator(*k, NewMockIBCClientKeeper(clientStates), NewMockIBCChannelKeeper(nil),
+			NewMockRollappKeeper(rollapps, nil), testGate(gateActive))
+		return dec, ctx
+	}
+
+	squattedMsg := func(t *testing.T) *ibcclienttypes.MsgUpdateClient {
+		t.Helper()
+		return newMsg(t, keepertest.Alice.MustProposerAddr(), ConvertValidatorSet(keepertest.Alice.MustValset()))
+	}
+
+	t.Run("gate active: false", func(t *testing.T) {
+		dec, ctx := newDecorator(t, false)
+		require.Error(t, dec.HandleMsgUpdateClient(ctx, squattedMsg(t)))
+	})
+
+	t.Run("gate active: true", func(t *testing.T) {
+		dec, ctx := newDecorator(t, true)
+		require.NoError(t, dec.HandleMsgUpdateClient(ctx, squattedMsg(t)))
+	})
+
+	// control: a proposer which is not a sequencer at all was always accepted
+	t.Run("proposer is not a sequencer", func(t *testing.T) {
+		for _, active := range []bool{false, true} {
+			dec, ctx := newDecorator(t, active)
+			other := cmtcrypto.GenPrivKey().PubKey()
+			vs := ConvertValidatorSet(keepertest.Alice.MustValset())
+			vs.Proposer.Address = other.Address()
+			require.NoError(t, dec.HandleMsgUpdateClient(ctx, newMsg(t, other.Address(), vs)))
+		}
+	})
 }
 
 // TODO: bring back the rest of the old tests https://github.com/dymensionxyz/dymension/issues/1364
