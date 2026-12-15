@@ -31,7 +31,8 @@ type DisableList interface {
 	Walk(ctx context.Context, ranger collections.Ranger[string], walkFunc func(key string) (stop bool, err error)) error
 }
 
-// Step is one part of the one-off state change which runs at the activation height.
+// Step is one part of the one-off state change which runs at the activation height. Steps are independent of each
+// other: each gets its own cache context, so one which breaks discards nothing but its own writes.
 type Step func(ctx sdk.Context) error
 
 type Gate struct {
@@ -65,6 +66,10 @@ func (g Gate) IsActive(ctx sdk.Context) bool {
 
 // MaybeActivate opens the gate at the height named by a sentinel. Called at the top of BeginBlock, where it must
 // never panic or error: a chain halt is worse than a missed activation.
+//
+// The steps run in order, each in its own cache context, so a step which errors or panics leaves the writes of the
+// steps before and after it in place. The marker is written afterwards on the real context whatever the steps did,
+// because the rules have to switch on at the same height on every node.
 func (g Gate) MaybeActivate(ctx sdk.Context) {
 	if g.IsActive(ctx) {
 		return
@@ -73,26 +78,17 @@ func (g Gate) MaybeActivate(ctx sdk.Context) {
 		return
 	}
 
-	err := ApplyInCache(ctx, func(cacheCtx sdk.Context) error {
-		for _, step := range g.steps {
-			if err := step(cacheCtx); err != nil {
-				return err
-			}
+	for i, step := range g.steps {
+		if err := ApplyInCache(ctx, step); err != nil {
+			ctx.Logger().Error("Activation step discarded.", "height", ctx.BlockHeight(), "step", i, "error", err)
 		}
-		return g.list().Set(cacheCtx, DoneMarker)
-	})
-	if err == nil {
-		ctx.Logger().Info("Activated new consensus rules.", "height", ctx.BlockHeight())
-		return
 	}
 
-	// the rules have to switch on at the same height on every node, so the marker is written even when the one-off
-	// state change was discarded
-	if markerErr := g.list().Set(ctx, DoneMarker); markerErr != nil {
-		ctx.Logger().Error("Activation marker write.", "error", markerErr, "steps_error", err)
+	if err := g.list().Set(ctx, DoneMarker); err != nil {
+		ctx.Logger().Error("Activation marker write.", "height", ctx.BlockHeight(), "error", err)
 		return
 	}
-	ctx.Logger().Error("Activation steps discarded, new consensus rules on anyway.", "height", ctx.BlockHeight(), "error", err)
+	ctx.Logger().Info("Activated new consensus rules.", "height", ctx.BlockHeight())
 }
 
 // sentinelAt reports whether the disable list names h as the activation height. Entries which are not sentinels, or

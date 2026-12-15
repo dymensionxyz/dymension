@@ -17,8 +17,12 @@ import (
 	"github.com/dymensionxyz/dymension/v3/x/common/activation"
 )
 
-// a step writes this so that a discarded cache context is observable in the same store as the marker
-const stepMarker = "/test.step.ran"
+// steps write these so that a discarded cache context is observable in the same store as the marker
+const (
+	stepMarker       = "/test.step.ran"
+	stepMarkerBefore = "/test.step.before.ran"
+	stepMarkerAfter  = "/test.step.after.ran"
+)
 
 func newApp(t *testing.T) (*app.App, sdk.Context) {
 	t.Helper()
@@ -137,43 +141,75 @@ func TestStaysActiveAfterSentinelReset(t *testing.T) {
 	require.True(t, g.IsActive(ctx))
 }
 
-func TestMarkerWrittenWhenStepsBreak(t *testing.T) {
+func TestBrokenStepKeepsTheOtherStepsWrites(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		step activation.Step
+		name      string
+		breakStep func(ctx sdk.Context) error
 	}{
 		{
-			name: "step returns an error",
-			step: func(ctx sdk.Context) error {
-				return errors.New("boom")
-			},
+			name:      "step returns an error",
+			breakStep: func(ctx sdk.Context) error { return errors.New("boom") },
 		},
 		{
-			name: "step panics",
-			step: func(ctx sdk.Context) error {
-				panic("boom")
-			},
+			name:      "step panics",
+			breakStep: func(ctx sdk.Context) error { panic("boom") },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, ctx := newApp(t)
 
 			const h = 13
-			// the first step writes, the second breaks, so the write must be rolled back
-			write := func(ctx sdk.Context) error {
-				return a.CircuitBreakerKeeper.DisableList.Set(ctx, stepMarker)
+			write := func(key string) activation.Step {
+				return func(ctx sdk.Context) error {
+					return a.CircuitBreakerKeeper.DisableList.Set(ctx, key)
+				}
 			}
-			g := newGate(a, write, tc.step)
+			// the broken step writes before it breaks, so its own write is the one which must be rolled back
+			broken := func(ctx sdk.Context) error {
+				if err := a.CircuitBreakerKeeper.DisableList.Set(ctx, stepMarker); err != nil {
+					return err
+				}
+				return tc.breakStep(ctx)
+			}
+			g := newGate(a, write(stepMarkerBefore), broken, write(stepMarkerAfter))
 
 			require.NoError(t, a.CircuitBreakerKeeper.DisableList.Set(ctx, activation.SentinelKey(h)))
 
 			require.NotPanics(t, func() { g.MaybeActivate(ctx.WithBlockHeight(h)) })
 
 			require.True(t, has(t, a, ctx, activation.DoneMarker), "rules must switch on regardless")
-			require.False(t, has(t, a, ctx, stepMarker), "step writes must be discarded")
 			require.True(t, g.IsActive(ctx))
+			require.True(t, has(t, a, ctx, stepMarkerBefore), "a step before the broken one must keep its writes")
+			require.True(t, has(t, a, ctx, stepMarkerAfter), "a step after the broken one must still run and keep its writes")
+			require.False(t, has(t, a, ctx, stepMarker), "the broken step's own writes must be discarded")
 		})
 	}
+}
+
+func TestStepsRunInOrderAndSeeEarlierWrites(t *testing.T) {
+	a, ctx := newApp(t)
+
+	var order []int
+	g := newGate(a,
+		func(ctx sdk.Context) error {
+			order = append(order, 0)
+			return a.CircuitBreakerKeeper.DisableList.Set(ctx, stepMarkerBefore)
+		},
+		func(ctx sdk.Context) error {
+			order = append(order, 1)
+			ok, err := a.CircuitBreakerKeeper.DisableList.Has(ctx, stepMarkerBefore)
+			require.NoError(t, err)
+			require.True(t, ok, "a committed step must be visible to the next one")
+			return nil
+		},
+	)
+
+	const h = 21
+	require.NoError(t, a.CircuitBreakerKeeper.DisableList.Set(ctx, activation.SentinelKey(h)))
+
+	g.MaybeActivate(ctx.WithBlockHeight(h))
+
+	require.Equal(t, []int{0, 1}, order)
 }
 
 func TestStepsRunOnce(t *testing.T) {
