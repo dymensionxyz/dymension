@@ -308,7 +308,11 @@ func (app *App) PreBlocker(ctx sdk.Context, _ *abci.RequestFinalizeBlock) (*sdk.
 // BeginBlocker application updates every begin block
 func (app *App) BeginBlocker(ctx sdk.Context) (sdk.BeginBlock, error) {
 	app.ActivationGate.MaybeActivate(ctx)
-	return app.mm.BeginBlock(ctx)
+	res, err := app.mm.BeginBlock(ctx)
+	if err == nil {
+		app.beginBlockRateLimiting(ctx)
+	}
+	return res, err
 }
 
 // EndBlocker application updates every end block

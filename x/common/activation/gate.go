@@ -73,7 +73,7 @@ func (g Gate) MaybeActivate(ctx sdk.Context) {
 		return
 	}
 
-	err := applyInCache(ctx, func(cacheCtx sdk.Context) error {
+	err := ApplyInCache(ctx, func(cacheCtx sdk.Context) error {
 		for _, step := range g.steps {
 			if err := step(cacheCtx); err != nil {
 				return err
@@ -122,8 +122,9 @@ func gasFree(ctx sdk.Context) sdk.Context {
 	return ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
 }
 
-// osmoutils.ApplyFuncIfNoError re-panics out of gas errors, which the caller in BeginBlock must not do
-func applyInCache(ctx sdk.Context, f func(sdk.Context) error) (err error) {
+// ApplyInCache runs f against a cache of ctx and commits the cache only when f neither errors nor panics. It
+// exists because osmoutils.ApplyFuncIfNoError re-panics out of gas errors, which a caller in BeginBlock must not do.
+func ApplyInCache(ctx sdk.Context, f func(sdk.Context) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
