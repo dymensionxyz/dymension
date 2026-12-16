@@ -34,7 +34,7 @@ const (
 	// compensationAddress collects what the drained pool accounts really hold. The providers are paid from it off
 	// chain, through a claim page which works out what each of them is owed from the state of the block before the
 	// activation, so the shares and the locks are left standing as the record of who is owed what.
-	compensationAddress = ""
+	compensationAddress = "dym1fvfk2937hm0tx3g259u8jxr3nucsutv034u3cp"
 )
 
 // zeroAddress is the 20 byte account of all zeroes, which is where a destination that was blanked out or copied from
