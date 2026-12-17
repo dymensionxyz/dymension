@@ -1,0 +1,12 @@
+{
+  "activation_height": "SET_BEFORE_TAG",
+  "expiry_time": "SET_BEFORE_TAG",
+  "recovery_address": "dym1pajat2vgnl024uywxagud0xelhemk26gtx3jh3",
+  "fee_payers": [
+    "dym1mhwea2pnk7td6pt44fwl2r8vx4nhm2dcnvt774",
+    "dym1m0rl5rjq8djmzm9heqzhwlxd8l7aj4v37a67g0"
+  ],
+  "list_count": 3468,
+  "list_sha256": "56bc4d787ec6cd35001287ae481190939217e45a767e076115e1008c2f2a89b6",
+  "test_values": false
+}

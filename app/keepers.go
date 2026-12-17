@@ -81,6 +81,7 @@ import (
 	"github.com/spf13/cast"
 
 	appparams "github.com/dymensionxyz/dymension/v3/app/params"
+	"github.com/dymensionxyz/dymension/v3/app/recoverylock"
 
 	circuittypes "cosmossdk.io/x/circuit/types"
 	bridgingfeekeeper "github.com/dymensionxyz/dymension/v3/x/bridgingfee/keeper"
@@ -128,6 +129,7 @@ import (
 )
 
 type AppKeepers struct {
+	recoveryLock *recoverylock.Lock
 	// keepers
 	AccountKeeper         authkeeper.AccountKeeper
 	BankKeeper            bankkeeper.Keeper
@@ -253,19 +255,29 @@ func (a *AppKeepers) InitKeepers(
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 		logger,
 	)
-	a.StakingKeeper = stakingkeeper.NewKeeper(
-		appCodec, runtime.NewKVStoreService(a.keys[stakingtypes.StoreKey]), a.AccountKeeper, a.BankKeeper, authtypes.NewModuleAddress(govtypes.ModuleName).String(), authcodec.NewBech32Codec(appparams.Bech32PrefixValAddr), authcodec.NewBech32Codec(appparams.Bech32PrefixConsAddr),
-	)
-	a.MintKeeper = mintkeeper.NewKeeper(appCodec, runtime.NewKVStoreService(a.keys[minttypes.StoreKey]), a.StakingKeeper, a.AccountKeeper, a.BankKeeper, authtypes.FeeCollectorName, authtypes.NewModuleAddress(govtypes.ModuleName).String())
+	a.recoveryLock = recoverylock.New(recoverylock.MustConfig(bApp.ChainID()), appCodec, &a.DistrKeeper)
+	a.BankKeeper.AppendSendRestriction(a.recoveryLock.RestrictSend)
+	policyBank := recoverylock.Bank{Keeper: a.BankKeeper, Lock: a.recoveryLock, ModuleAddress: a.AccountKeeper.GetModuleAddress}
 
-	a.DistrKeeper = distrkeeper.NewKeeper(appCodec, runtime.NewKVStoreService(a.keys[distrtypes.StoreKey]), a.AccountKeeper, a.BankKeeper, a.StakingKeeper, authtypes.FeeCollectorName, authtypes.NewModuleAddress(govtypes.ModuleName).String())
+	a.StakingKeeper = stakingkeeper.NewKeeper(
+		appCodec,
+		runtime.NewKVStoreService(a.keys[stakingtypes.StoreKey]),
+		a.AccountKeeper,
+		policyBank,
+		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
+		authcodec.NewBech32Codec(appparams.AccountAddressPrefix+"valoper"),
+		authcodec.NewBech32Codec(appparams.AccountAddressPrefix+"valcons"),
+	)
+	a.MintKeeper = mintkeeper.NewKeeper(appCodec, runtime.NewKVStoreService(a.keys[minttypes.StoreKey]), a.StakingKeeper, a.AccountKeeper, policyBank, authtypes.FeeCollectorName, authtypes.NewModuleAddress(govtypes.ModuleName).String())
+
+	a.DistrKeeper = distrkeeper.NewKeeper(appCodec, runtime.NewKVStoreService(a.keys[distrtypes.StoreKey]), a.AccountKeeper, policyBank, a.StakingKeeper, authtypes.FeeCollectorName, authtypes.NewModuleAddress(govtypes.ModuleName).String())
 
 	a.SlashingKeeper = slashingkeeper.NewKeeper(
 		appCodec, legacyAmino, runtime.NewKVStoreService(a.keys[slashingtypes.StoreKey]), a.StakingKeeper, authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
 
 	a.CrisisKeeper = crisiskeeper.NewKeeper(appCodec, runtime.NewKVStoreService(a.keys[crisistypes.StoreKey]), invCheckPeriod,
-		a.BankKeeper, authtypes.FeeCollectorName, authtypes.NewModuleAddress(govtypes.ModuleName).String(), a.AccountKeeper.AddressCodec())
+		policyBank, authtypes.FeeCollectorName, authtypes.NewModuleAddress(govtypes.ModuleName).String(), a.AccountKeeper.AddressCodec())
 
 	a.FeeGrantKeeper = feegrantkeeper.NewKeeper(appCodec, runtime.NewKVStoreService(a.keys[feegrant.StoreKey]), a.AccountKeeper)
 
@@ -302,7 +314,7 @@ func (a *AppKeepers) InitKeepers(
 		a.tkeys[evmtypes.TransientKey],
 		authtypes.NewModuleAddress(govtypes.ModuleName),
 		a.AccountKeeper,
-		a.BankKeeper,
+		policyBank,
 		a.StakingKeeper,
 		a.FeeMarketKeeper,
 		nil,
@@ -321,7 +333,7 @@ func (a *AppKeepers) InitKeepers(
 		appCodec, a.keys[gammtypes.StoreKey],
 		a.GetSubspace(gammtypes.ModuleName),
 		a.AccountKeeper,
-		a.BankKeeper,
+		policyBank,
 		a.DistrKeeper,
 	)
 	a.GAMMKeeper = &gammKeeper
@@ -329,7 +341,7 @@ func (a *AppKeepers) InitKeepers(
 	a.PoolManagerKeeper = poolmanagerkeeper.NewKeeper(
 		a.keys[poolmanagertypes.StoreKey],
 		a.GAMMKeeper,
-		a.BankKeeper,
+		policyBank,
 		a.AccountKeeper,
 	)
 
@@ -338,7 +350,7 @@ func (a *AppKeepers) InitKeepers(
 		a.GetSubspace(txfeestypes.ModuleName),
 		a.AccountKeeper,
 		a.EpochsKeeper,
-		a.BankKeeper,
+		policyBank,
 		a.PoolManagerKeeper,
 		a.GAMMKeeper,
 		a.DistrKeeper,
@@ -352,7 +364,7 @@ func (a *AppKeepers) InitKeepers(
 		a.keys[lockuptypes.StoreKey],
 		appCodec,
 		a.AccountKeeper,
-		a.BankKeeper,
+		policyBank,
 		a.TxFeesKeeper,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
@@ -373,7 +385,7 @@ func (a *AppKeepers) InitKeepers(
 		a.keys[rollappmoduletypes.StoreKey],
 		a.IBCKeeper.ChannelKeeper,
 		nil,
-		a.BankKeeper,
+		policyBank,
 		a.TransferKeeper,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 		nil,
@@ -384,7 +396,7 @@ func (a *AppKeepers) InitKeepers(
 	a.SequencerKeeper = sequencermodulekeeper.NewKeeper(
 		appCodec,
 		a.keys[sequencermoduletypes.StoreKey],
-		a.BankKeeper,
+		policyBank,
 		a.AccountKeeper,
 		a.RollappKeeper,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
@@ -407,7 +419,7 @@ func (a *AppKeepers) InitKeepers(
 	a.RollappKeeper.SetCanonicalClientKeeper(a.LightClientKeeper)
 
 	a.DenomMetadataKeeper = denommetadatamodulekeeper.NewKeeper(
-		a.BankKeeper,
+		policyBank,
 		a.RollappKeeper,
 		nil,
 	)
@@ -415,7 +427,7 @@ func (a *AppKeepers) InitKeepers(
 	a.IncentivesKeeper = incentiveskeeper.NewKeeper(
 		a.keys[incentivestypes.StoreKey],
 		appCodec,
-		a.BankKeeper,
+		policyBank,
 		a.LockupKeeper,
 		a.EpochsKeeper,
 		a.TxFeesKeeper,
@@ -432,7 +444,7 @@ func (a *AppKeepers) InitKeepers(
 		a.AccountKeeper,
 		a.StakingKeeper,
 		a.IncentivesKeeper,
-		a.BankKeeper,
+		policyBank,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
 
@@ -441,7 +453,7 @@ func (a *AppKeepers) InitKeepers(
 		a.keys[irotypes.StoreKey],
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 		&a.AccountKeeper,
-		a.BankKeeper,
+		policyBank,
 		a.DenomMetadataKeeper,
 		a.RollappKeeper,
 		a.GAMMKeeper,
@@ -453,7 +465,7 @@ func (a *AppKeepers) InitKeepers(
 	a.StreamerKeeper = *streamermodulekeeper.NewKeeper(
 		appCodec,
 		a.keys[streamermoduletypes.StoreKey],
-		a.BankKeeper,
+		policyBank,
 		a.EpochsKeeper,
 		a.AccountKeeper,
 		a.IncentivesKeeper,
@@ -472,7 +484,7 @@ func (a *AppKeepers) InitKeepers(
 		a.keys[otcbuybacktypes.StoreKey],
 		govModuleAddress,
 		a.AccountKeeper,
-		a.BankKeeper,
+		policyBank,
 		a.GAMMKeeper,
 		a.StreamerKeeper,
 	)
@@ -482,7 +494,7 @@ func (a *AppKeepers) InitKeepers(
 		a.keys[eibcmoduletypes.StoreKey],
 		a.keys[eibcmoduletypes.MemStoreKey],
 		a.AccountKeeper,
-		a.BankKeeper,
+		policyBank,
 		a.DelayedAckKeeper,
 		a.RollappKeeper,
 		packetForwardInFlight{storeKey: a.keys[packetforwardtypes.StoreKey]},
@@ -493,7 +505,7 @@ func (a *AppKeepers) InitKeepers(
 	a.DymNSKeeper = dymnskeeper.NewKeeper(
 		appCodec,
 		a.keys[dymnstypes.StoreKey],
-		a.BankKeeper,
+		policyBank,
 		a.RollappKeeper,
 		a.TxFeesKeeper,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
@@ -504,10 +516,10 @@ func (a *AppKeepers) InitKeepers(
 		runtime.NewKVStoreService(a.keys[ratelimittypes.StoreKey]),
 		a.GetSubspace(ratelimittypes.ModuleName),
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
-		a.BankKeeper,
+		policyBank,
 		a.IBCKeeper.ChannelKeeper,
 		genesisbridge.NewICS4Wrapper(
-			denommetadatamodule.NewICS4Wrapper(a.IBCKeeper.ChannelKeeper, a.RollappKeeper, a.BankKeeper),
+			denommetadatamodule.NewICS4Wrapper(a.IBCKeeper.ChannelKeeper, a.RollappKeeper, policyBank),
 			a.RollappKeeper,
 			a.IBCKeeper.ChannelKeeper,
 		), // ICS4Wrapper
@@ -522,7 +534,7 @@ func (a *AppKeepers) InitKeepers(
 		a.IBCKeeper.ChannelKeeper,
 		a.IBCKeeper.PortKeeper,
 		a.AccountKeeper,
-		BankKeeperWithoutSetMetadata{a.BankKeeper},
+		BankKeeperWithoutSetMetadata{policyBank},
 		a.ScopedTransferKeeper,
 		govModuleAddress,
 	)
@@ -554,7 +566,7 @@ func (a *AppKeepers) InitKeepers(
 
 	govConfig := govtypes.DefaultConfig()
 	a.GovKeeper = govkeeper.NewKeeper(
-		appCodec, runtime.NewKVStoreService(a.keys[govtypes.StoreKey]), a.AccountKeeper, a.BankKeeper,
+		appCodec, runtime.NewKVStoreService(a.keys[govtypes.StoreKey]), a.AccountKeeper, policyBank,
 		a.StakingKeeper, a.DistrKeeper, bApp.MsgServiceRouter(), govConfig, authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
 	// Set legacy router for backwards compatibility with gov v1beta1
@@ -564,7 +576,7 @@ func (a *AppKeepers) InitKeepers(
 		appCodec, a.keys[packetforwardtypes.StoreKey],
 		a.TransferKeeper,
 		a.IBCKeeper.ChannelKeeper,
-		a.BankKeeper,
+		policyBank,
 		a.IBCKeeper.ChannelKeeper,
 		govModuleAddress,
 	)
@@ -574,7 +586,7 @@ func (a *AppKeepers) InitKeepers(
 		a.AccountKeeper.AddressCodec(),
 		runtime.NewKVStoreService(a.keys[hypercoretypes.ModuleName]),
 		govModuleAddress,
-		a.BankKeeper,
+		policyBank,
 	)
 
 	a.HyperWarpKeeper = hyperwarpkeeper.NewKeeper(
@@ -582,7 +594,7 @@ func (a *AppKeepers) InitKeepers(
 		a.AccountKeeper.AddressCodec(),
 		runtime.NewKVStoreService(a.keys[hyperwarptypes.ModuleName]),
 		govModuleAddress,
-		a.BankKeeper,
+		policyBank,
 		&a.HyperCoreKeeper,
 		[]int32{int32(hyperwarptypes.HYP_TOKEN_TYPE_SYNTHETIC), int32(hyperwarptypes.HYP_TOKEN_TYPE_COLLATERAL)},
 	)
@@ -605,7 +617,7 @@ func (a *AppKeepers) InitKeepers(
 		appCodec,
 		runtime.NewKVStoreService(a.keys[bridgingfeetypes.ModuleName]),
 		a.HyperCoreKeeper,
-		a.BankKeeper,
+		policyBank,
 		hyperwarpkeeper.NewQueryServerImpl(a.HyperWarpKeeper),
 	)
 
@@ -627,8 +639,10 @@ func (a *AppKeepers) InitKeepers(
 }
 
 func (a *AppKeepers) SetupHooks() {
+	a.recoveryLock.BindPositions(a.DymNSKeeper, a.RollappKeeper)
 	a.StakingKeeper.SetHooks(
 		stakingtypes.NewMultiStakingHooks(
+			recoverylock.StakingHooks{L: a.recoveryLock, D: a.DistrKeeper},
 			a.DistrKeeper.Hooks(),
 			a.SlashingKeeper.Hooks(),
 			a.SponsorshipKeeper.StakingHooks(),
@@ -678,7 +692,7 @@ func (a *AppKeepers) SetupHooks() {
 	)
 
 	a.EIBCKeeper.SetHooks(eibcmoduletypes.NewMultiEIBCHooks(
-		// insert eibc hooks receivers here
+		recoverylock.EIBCHooks{Lock: a.recoveryLock},
 		a.DelayedAckKeeper.GetEIBCHooks(),
 	))
 

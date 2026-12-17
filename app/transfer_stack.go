@@ -7,6 +7,7 @@ import (
 	ibctransfer "github.com/cosmos/ibc-go/v8/modules/apps/transfer"
 	ibctransfertypes "github.com/cosmos/ibc-go/v8/modules/apps/transfer/types"
 	ibcporttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
+	"github.com/dymensionxyz/dymension/v3/app/recoverylock"
 	"github.com/dymensionxyz/dymension/v3/x/bridgingfee"
 	delayedackmodule "github.com/dymensionxyz/dymension/v3/x/delayedack"
 	denommetadatamodule "github.com/dymensionxyz/dymension/v3/x/denommetadata"
@@ -28,6 +29,10 @@ func (a *AppKeepers) InitTransferStack() {
 		a.TransferKeeper,
 		*a.TxFeesKeeper,
 	)
+	a.TransferStack = recoverylock.ReceiveFees{
+		IBCModule: a.TransferStack, Lock: a.recoveryLock, Transfers: a.RollappKeeper,
+		Fees: a.DelayedAckKeeper, FeeCollector: recoverylock.FeeCollectorAddress(a.AccountKeeper),
+	}
 	a.TransferStack = packetforwardmiddleware.NewIBCMiddleware(
 		a.TransferStack,
 		a.PacketForwardMiddlewareKeeper,
