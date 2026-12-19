@@ -105,7 +105,7 @@ func (k msgServer) SubmitAttestedAction(goCtx context.Context, msg *types.MsgSub
 	}
 
 	seq := agent.ActionSeq
-	nonce := types.ActionNonce(msg.AgentId, msg.Payload, seq)
+	nonce := types.ActionNonce(ctx.ChainID(), msg.AgentId, msg.Payload, seq)
 
 	// On any failure the tx rolls back, so no state changes. Replay protection
 	// is structural: action_seq below advances, so re-submitting the same
@@ -252,7 +252,7 @@ func (k msgServer) settleOneTransfer(
 	if size := len(payload) - types.TransferDeadlineBytes; uint64(size) > params.MaxActionBytes { //nolint:gosec // payload always holds the deadline, so size is never negative
 		return 0, gerrc.ErrInvalidArgument.Wrapf("transfer payload exceeds max action bytes: got %d, max %d", size, params.MaxActionBytes)
 	}
-	nonce := types.TransferNonce(agent.Id, payload, seq)
+	nonce := types.TransferNonce(ctx.ChainID(), agent.Id, payload, seq)
 
 	// Replay protection is structural, as in SubmitAttestedAction: action_seq
 	// below advances, so re-submitting the same transfer re-derives a

@@ -105,7 +105,7 @@ func (s *EscrowTestSuite) transferMsg(id string, recipient sdk.AccAddress, amt i
 // would.
 func (s *EscrowTestSuite) signTransfer(msg *types.MsgSubmitAttestedTransfer, seq uint64) {
 	payload := types.AttestedTransferBytes(msg.Recipient, spendDenom, msg.Amount, msg.DeadlineHeight, msg.Memo)
-	msg.Token = types.TransferNonce(msg.AgentId, payload, seq)
+	msg.Token = types.TransferNonce(s.Ctx.ChainID(), msg.AgentId, payload, seq)
 }
 
 func (s *EscrowTestSuite) moduleBalance() math.Int {
@@ -250,7 +250,7 @@ func (s *EscrowTestSuite) TestCrossDomainReplayRejected() {
 	s.Require().NoError(err)
 
 	// and an action token cannot authorize a transfer of the same payload
-	actionToken := types.ActionNonce("a1", payload, 1)
+	actionToken := types.ActionNonce(s.Ctx.ChainID(), "a1", payload, 1)
 	transfer2 := s.transferMsg("a1", recipient, 100, 1)
 	transfer2.Token = actionToken
 	_, err = s.msgServer.SubmitAttestedTransfer(s.Ctx, transfer2)
@@ -383,7 +383,7 @@ func (s *EscrowTestSuite) TestTransfer_SpendingDisabled() {
 	s.Require().ErrorIs(err, types.ErrSpendingDisabled)
 
 	// the same agent can still submit plain attested actions
-	res, err := s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), "a1", []byte("p"), 0))
+	res, err := s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), s.Ctx, "a1", []byte("p"), 0))
 	s.Require().NoError(err)
 	s.Require().Equal(uint64(0), res.Seq)
 }
@@ -393,14 +393,14 @@ func (s *EscrowTestSuite) TestTransfer_SharesActionLogWithActions() {
 	s.fundEscrow("a1", 500)
 	_, _, recipient := testdata.KeyTestPubAddr()
 
-	_, err := s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), "a1", []byte("p0"), 0))
+	_, err := s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), s.Ctx, "a1", []byte("p0"), 0))
 	s.Require().NoError(err)
 
 	res, err := s.msgServer.SubmitAttestedTransfer(s.Ctx, s.transferMsg("a1", recipient, 100, 1))
 	s.Require().NoError(err)
 	s.Require().Equal(uint64(1), res.Seq)
 
-	_, err = s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), "a1", []byte("p2"), 2))
+	_, err = s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), s.Ctx, "a1", []byte("p2"), 2))
 	s.Require().NoError(err)
 
 	for seq := uint64(0); seq < 3; seq++ {
@@ -574,6 +574,25 @@ func (s *EscrowTestSuite) requireNoTransferEffects(id string, escrow int64, reci
 	agent, _ := s.k.GetAgent(s.Ctx, id)
 	s.Require().Equal(uint64(0), agent.ActionSeq)
 	s.Require().True(agent.SpendWindowSpent.IsZero())
+}
+
+// TestTransfer_ChainIDBound pins chain-id as the nonce's domain separator: a
+// transfer token signed for this chain is rejected on any chain with a
+// different chain-id (a testnet, or a fork that rotated its id) where the same
+// agent sits at the same seq.
+func (s *EscrowTestSuite) TestTransfer_ChainIDBound() {
+	s.spendingAgent("a1")
+	s.fundEscrow("a1", 500)
+	_, _, recipient := testdata.KeyTestPubAddr()
+
+	msg := s.transferMsg("a1", recipient, 100, 0)
+	_, err := s.msgServer.SubmitAttestedTransfer(s.Ctx.WithChainID(s.Ctx.ChainID()+"-fork"), msg)
+	s.Require().ErrorContains(err, "verify attestation")
+	s.requireNoTransferEffects("a1", 500, recipient)
+
+	_, err = s.msgServer.SubmitAttestedTransfer(s.Ctx, msg)
+	s.Require().NoError(err)
+	s.Require().Equal(math.NewInt(100), s.App.BankKeeper.GetBalance(s.Ctx, recipient, spendDenom).Amount)
 }
 
 func (s *EscrowTestSuite) TestTransfer_DeadlinePassed() {
