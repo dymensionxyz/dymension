@@ -47,10 +47,13 @@ func TransferNonce(chainID, agentID string, payload []byte, actionSeq uint64) st
 
 // attestNonce hashes len(chainID) ‖ chainID ‖ agentID ‖ sha256(payload) ‖ seq ‖
 // domain. chainID is the domain separator: without it a token is a bearer
-// credential that verifies on every chain (testnet and mainnet, both sides of
-// a fork) where an agent with the same id, policy and seq exists. It is
-// ctx.ChainID() rather than a param because it is the value that rotates on a
-// hard fork. chainID is length-prefixed because agentID is also
+// credential that verifies on every chain (e.g. testnet and mainnet) where an
+// agent with the same id, policy and seq exists. It only separates chains with
+// distinct ids: a fork isolates tokens from the original chain only if it
+// adopts a new chain-id, since two branches that keep the same id derive
+// identical nonces. It is ctx.ChainID() rather than a param so a fork that
+// does rotate its id needs no param change to stop old tokens. chainID is
+// length-prefixed because agentID is also
 // variable-length; agentID needs no prefix since the suffix after it is
 // fixed-width (32+8+1).
 func attestNonce(domain byte, chainID, agentID string, payload []byte, actionSeq uint64) string {

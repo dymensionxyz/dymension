@@ -577,9 +577,9 @@ func (s *EscrowTestSuite) requireNoTransferEffects(id string, escrow int64, reci
 }
 
 // TestTransfer_ChainIDBound pins chain-id as the nonce's domain separator: a
-// transfer token signed for this chain is rejected on any other chain (a
-// testnet, or the other side of a fork) where the same agent sits at the same
-// seq.
+// transfer token signed for this chain is rejected on any chain with a
+// different chain-id (a testnet, or a fork that rotated its id) where the same
+// agent sits at the same seq.
 func (s *EscrowTestSuite) TestTransfer_ChainIDBound() {
 	s.spendingAgent("a1")
 	s.fundEscrow("a1", 500)

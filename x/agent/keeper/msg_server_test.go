@@ -213,10 +213,10 @@ func TestSubmitAttestedAction_ReplayAfterSuccess(t *testing.T) {
 	require.Equal(t, uint64(1), agent.ActionSeq)
 }
 
-// TestSubmitAttestedAction_ChainIDBound: a token minted for one chain is a
-// bearer credential only on that chain. Replayed on a chain with a different
-// id (testnet vs mainnet, or across a fork) where the same agent sits at the
-// same seq, it is rejected and the seq does not advance.
+// TestSubmitAttestedAction_ChainIDBound: a token minted under one chain-id
+// verifies only under that chain-id. Replayed on a chain with a different id
+// (testnet vs mainnet, or a fork that rotated its id) where the same agent
+// sits at the same seq, it is rejected and the seq does not advance.
 func TestSubmitAttestedAction_ChainIDBound(t *testing.T) {
 	ctx, k, _ := setup(t)
 	seedAgent(t, ctx, k, "agent1", true)
