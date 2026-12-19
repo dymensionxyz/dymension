@@ -181,7 +181,7 @@ func TestSubmitAttestedAction_RevokedPolicy(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, id := range []string{"fleet-1", "fleet-2"} {
-		_, err := ms.SubmitAttestedAction(ctx, validMsg(t, id, []byte("p"), 0))
+		_, err := ms.SubmitAttestedAction(ctx, validMsg(t, ctx, id, []byte("p"), 0))
 		require.True(t, errors.Is(err, gerrc.ErrFailedPrecondition), id)
 		require.ErrorContains(t, err, "policy revoked")
 
@@ -194,14 +194,14 @@ func TestSubmitAttestedAction_RevokedPolicy(t *testing.T) {
 	}
 
 	// the unrelated policy keeps working
-	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, "other", []byte("p"), 0))
+	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "other", []byte("p"), 0))
 	require.NoError(t, err)
 
 	// unrevoke re-enables the fleet
 	_, err = ms.UnrevokePolicy(ctx, types.NewMsgUnrevokePolicy(govAuthority, fingerprint(t, policyA())))
 	require.NoError(t, err)
 	for _, id := range []string{"fleet-1", "fleet-2"} {
-		_, err := ms.SubmitAttestedAction(ctx, validMsg(t, id, []byte("p"), 0))
+		_, err := ms.SubmitAttestedAction(ctx, validMsg(t, ctx, id, []byte("p"), 0))
 		require.NoError(t, err, id)
 	}
 }
@@ -302,14 +302,14 @@ func TestSubmitAttestedAction_RevokedPendingPolicy(t *testing.T) {
 
 	// before maturity the clean old policy is still effective
 	ctx = ctx.WithBlockHeight(res.ActivationHeight - 1)
-	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, "a1", []byte("p"), 0))
+	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "a1", []byte("p"), 0))
 	require.NoError(t, err)
 	require.Equal(t, oldPol, v.gotPolicy)
 
 	// from maturity on, the promoted policy is revoked: blocked, no log entry,
 	// no promotion persisted
 	ctx = ctx.WithBlockHeight(res.ActivationHeight)
-	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, "a1", []byte("q"), 1))
+	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "a1", []byte("q"), 1))
 	require.True(t, errors.Is(err, gerrc.ErrFailedPrecondition))
 	require.ErrorContains(t, err, "policy revoked")
 	_, found := k.GetActionLogEntry(ctx, "a1", 1)
@@ -323,7 +323,7 @@ func TestSubmitAttestedAction_RevokedPendingPolicy(t *testing.T) {
 	// unrevoke: the pending policy promotes and verification uses it
 	_, err = ms.UnrevokePolicy(ctx, types.NewMsgUnrevokePolicy(govAuthority, fingerprint(t, newPol)))
 	require.NoError(t, err)
-	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, "a1", []byte("q"), 1))
+	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "a1", []byte("q"), 1))
 	require.NoError(t, err)
 	require.Equal(t, newPol, v.gotPolicy)
 	agent, _ = k.GetAgent(ctx, "a1")
@@ -349,12 +349,12 @@ func TestSubmitAttestedAction_RevokedActiveCleanPending(t *testing.T) {
 
 	// before maturity the revoked old policy is effective: blocked
 	ctx = ctx.WithBlockHeight(res.ActivationHeight - 1)
-	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, "a1", []byte("p"), 0))
+	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "a1", []byte("p"), 0))
 	require.True(t, errors.Is(err, gerrc.ErrFailedPrecondition))
 
 	// at maturity the clean pending policy promotes: allowed
 	ctx = ctx.WithBlockHeight(res.ActivationHeight)
-	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, "a1", []byte("p"), 0))
+	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "a1", []byte("p"), 0))
 	require.NoError(t, err)
 	require.Equal(t, newPol, v.gotPolicy)
 	agent, _ := k.GetAgent(ctx, "a1")

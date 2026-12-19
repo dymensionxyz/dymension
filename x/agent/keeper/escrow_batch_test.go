@@ -26,15 +26,15 @@ func (s *EscrowTestSuite) voucher(id string, recipient sdk.AccAddress, amt int64
 		DeadlineHeight: uint64(s.Ctx.BlockHeight()) + deadlineSlack, //nolint:gosec // test height is never negative
 		Memo:           []byte("v"),
 	}
-	signVoucher(id, &v, seq)
+	signVoucher(s.Ctx.ChainID(), id, &v, seq)
 	return v
 }
 
 // signVoucher re-mints v's token over its current fields, as the enclave
 // would.
-func signVoucher(id string, v *types.AttestedTransferVoucher, seq uint64) {
+func signVoucher(chainID, id string, v *types.AttestedTransferVoucher, seq uint64) {
 	payload := types.AttestedTransferBytes(v.Recipient, spendDenom, v.Amount, v.DeadlineHeight, v.Memo)
-	v.Token = types.TransferNonce(id, payload, seq)
+	v.Token = types.TransferNonce(chainID, id, payload, seq)
 }
 
 func (s *EscrowTestSuite) batchMsg(id string, vouchers ...types.AttestedTransferVoucher) *types.MsgSettleAttestedTransferBatch {
@@ -98,7 +98,7 @@ func (s *EscrowTestSuite) TestSettleBatch_HappyPath() {
 	_, _, r2 := testdata.KeyTestPubAddr()
 
 	// an earlier action moves the start seq off zero
-	_, err := s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), "a1", []byte("p0"), 0))
+	_, err := s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), s.Ctx, "a1", []byte("p0"), 0))
 	s.Require().NoError(err)
 
 	s.Ctx = s.Ctx.WithEventManager(sdk.NewEventManager())
@@ -180,6 +180,15 @@ func (s *EscrowTestSuite) TestSettleBatch_AllOrNothing() {
 			wantMsg: "verify attestation",
 		},
 		{
+			name: "token for another chain",
+			last: func() types.AttestedTransferVoucher {
+				v := s.voucher("a1", r2, 10, 2)
+				signVoucher(s.Ctx.ChainID()+"-fork", "a1", &v, 2)
+				return v
+			},
+			wantMsg: "voucher 2: verify attestation",
+		},
+		{
 			name:    "over window budget",
 			last:    func() types.AttestedTransferVoucher { return s.voucher("a1", r2, windowLimit-200+1, 2) },
 			wantErr: types.ErrSpendBudgetExceeded,
@@ -211,7 +220,7 @@ func (s *EscrowTestSuite) TestSettleBatch_AllOrNothing() {
 			last: func() types.AttestedTransferVoucher {
 				v := s.voucher("a1", r2, 10, 2)
 				v.DeadlineHeight = uint64(s.Ctx.BlockHeight()) - 1 //nolint:gosec // test height is never negative
-				signVoucher("a1", &v, 2)
+				signVoucher(s.Ctx.ChainID(), "a1", &v, 2)
 				return v
 			},
 			wantErr: types.ErrTransferDeadlinePassed,
@@ -223,7 +232,7 @@ func (s *EscrowTestSuite) TestSettleBatch_AllOrNothing() {
 				s.Require().NoError(err)
 				v := s.voucher("a1", r2, 10, 2)
 				v.DeadlineHeight = uint64(s.Ctx.BlockHeight()) + params.MaxTransferDeadlineHorizonBlocks + 1 //nolint:gosec // test height is never negative
-				signVoucher("a1", &v, 2)
+				signVoucher(s.Ctx.ChainID(), "a1", &v, 2)
 				return v
 			},
 			wantErr: types.ErrTransferDeadlineTooFar,
@@ -235,7 +244,7 @@ func (s *EscrowTestSuite) TestSettleBatch_AllOrNothing() {
 				s.Require().NoError(err)
 				v := s.voucher("a1", r2, 10, 2)
 				v.Memo = make([]byte, params.MaxActionBytes)
-				signVoucher("a1", &v, 2)
+				signVoucher(s.Ctx.ChainID(), "a1", &v, 2)
 				return v
 			},
 			wantMsg: "max action bytes",
@@ -340,7 +349,7 @@ func (s *EscrowTestSuite) TestSettleBatch_GapOrReorderRejected() {
 	s.spendingAgent("a1")
 	s.fundEscrow("a1", 1000)
 	held := s.batchMsg("a1", s.voucher("a1", r, 10, 0), s.voucher("a1", r, 10, 1))
-	_, err := s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), "a1", []byte("p0"), 0))
+	_, err := s.msgServer.SubmitAttestedAction(s.Ctx, validMsg(s.T(), s.Ctx, "a1", []byte("p0"), 0))
 	s.Require().NoError(err)
 	_, err = s.settleBatchTx(held)
 	s.Require().ErrorContains(err, "voucher 0: verify attestation")
@@ -529,7 +538,7 @@ func (s *EscrowTestSuite) TestSettleBatch_PersistsAgentOncePerMessage() {
 		s.Require().Equal(uint64(1), agent.ActionSeq)
 	}))
 	s.Require().Equal(1, s.agentWrites("a1", func(ctx sdk.Context) {
-		_, err := s.msgServer.SubmitAttestedAction(ctx, validMsg(s.T(), "a1", []byte("p"), 0))
+		_, err := s.msgServer.SubmitAttestedAction(ctx, validMsg(s.T(), ctx, "a1", []byte("p"), 0))
 		s.Require().NoError(err)
 		agent, _ := s.k.GetAgent(ctx, "a1")
 		s.Require().Equal(uint64(1), agent.ActionSeq)

@@ -27,7 +27,7 @@ const (
 )
 
 // ActionNonce derives the per-action nonce that binds an attestation token to
-// a specific (agent, payload, sequence). The byte layout mirrors
+// a specific (chain, agent, payload, sequence). The byte layout mirrors
 // x/rollapp/types.TEENonce.Hash: raw byte fields and fixed-width big-endian
 // integers concatenated, then sha256'd. The agent echoes this nonce back as a
 // token claim, which the rego policy checks.
@@ -35,23 +35,30 @@ const (
 // Replay protection is structural: actionSeq advances after each successful
 // action, so a re-submitted (payload, token) re-derives a different nonce that
 // no longer matches the token's claim, and the verifier rejects it.
-func ActionNonce(agentID string, payload []byte, actionSeq uint64) string {
-	return attestNonce(nonceDomainAction, agentID, payload, actionSeq)
+func ActionNonce(chainID, agentID string, payload []byte, actionSeq uint64) string {
+	return attestNonce(nonceDomainAction, chainID, agentID, payload, actionSeq)
 }
 
 // TransferNonce is ActionNonce in the transfer domain: same layout, disjoint
 // nonce space (see the domain tag comment above).
-func TransferNonce(agentID string, payload []byte, actionSeq uint64) string {
-	return attestNonce(nonceDomainDeadlineTransfer, agentID, payload, actionSeq)
+func TransferNonce(chainID, agentID string, payload []byte, actionSeq uint64) string {
+	return attestNonce(nonceDomainDeadlineTransfer, chainID, agentID, payload, actionSeq)
 }
 
-// attestNonce hashes agentID ‖ sha256(payload) ‖ seq ‖ domain. The suffix after
-// agentID is fixed-width (32+8+1), so the encoding is unambiguous even though
-// agentID is variable-length.
-func attestNonce(domain byte, agentID string, payload []byte, actionSeq uint64) string {
+// attestNonce hashes len(chainID) ‖ chainID ‖ agentID ‖ sha256(payload) ‖ seq ‖
+// domain. chainID is the domain separator: without it a token is a bearer
+// credential that verifies on every chain (testnet and mainnet, both sides of
+// a fork) where an agent with the same id, policy and seq exists. It is
+// ctx.ChainID() rather than a param because it is the value that rotates on a
+// hard fork. chainID is length-prefixed because agentID is also
+// variable-length; agentID needs no prefix since the suffix after it is
+// fixed-width (32+8+1).
+func attestNonce(domain byte, chainID, agentID string, payload []byte, actionSeq uint64) string {
 	payloadHash := sha256.Sum256(payload)
 
-	buf := []byte(agentID)
+	buf := binary.BigEndian.AppendUint64(nil, uint64(len(chainID)))
+	buf = append(buf, chainID...)
+	buf = append(buf, agentID...)
 	buf = append(buf, payloadHash[:]...)
 
 	seq := make([]byte, 8)
@@ -87,8 +94,8 @@ func AttestedTransferBytes(recipient, spendDenom string, amount math.Int, deadli
 
 // ValidationNonce isolates verdict tokens from actions and transfers sharing
 // the validator's action sequence.
-func ValidationNonce(validatorID string, payload []byte, actionSeq uint64) string {
-	return attestNonce(nonceDomainValidation, validatorID, payload, actionSeq)
+func ValidationNonce(chainID, validatorID string, payload []byte, actionSeq uint64) string {
+	return attestNonce(nonceDomainValidation, chainID, validatorID, payload, actionSeq)
 }
 
 // AttestedValidationBytes binds the entire verdict. After the 32-byte request
