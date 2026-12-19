@@ -169,7 +169,7 @@ func TestAttestedValidationRejectsWithoutStateChange(t *testing.T) {
 }
 
 // A verdict token minted for one chain is rejected on a chain with another id
-// without touching state, and still verifies on the chain it was minted for.
+// without touching state, and still verifies under the chain-id it was minted for.
 func TestAttestedValidationChainIDBound(t *testing.T) {
 	ctx, k, ms, _, msg := setupAttestedValidation(t)
 	before := keeper.ExportGenesis(ctx, k)

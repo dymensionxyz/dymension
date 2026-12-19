@@ -9,7 +9,7 @@ import (
 )
 
 // TestNonceBindsChainID pins chain-id as the domain separator: the same
-// (agent, payload, seq) token must not verify on another chain, for every
+// (agent, payload, seq) token must not verify under another chain-id, for every
 // token family.
 func TestNonceBindsChainID(t *testing.T) {
 	payload := []byte("payload")

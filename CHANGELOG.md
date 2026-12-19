@@ -39,7 +39,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Features
 
-* (agent) #2279 Bind the chain-id into every attestation nonce (action, transfer, validation), so an enclave-signed token verifies only on the chain it was minted for. Enclaves must now mint nonces as `sha256(len(chain_id) as uint64 BE ‖ chain_id ‖ agent_id ‖ sha256(payload) ‖ seq as uint64 BE ‖ domain)`.
+* (agent) #2279 Bind the chain-id into every attestation nonce (action, transfer, validation), so an enclave-signed token verifies only on chains with the chain-id it was minted for. A fork invalidates the original chain's tokens only if it uses a different chain-id; branches that keep the same chain-id accept each other's tokens. Enclaves must now mint nonces as `sha256(len(chain_id) as uint64 BE ‖ chain_id ‖ agent_id ‖ sha256(payload) ‖ seq as uint64 BE ‖ domain)`.
 * (agent) #2271 Add `MsgSettleAttestedTransferBatch` to settle a contiguous run of attested transfer vouchers in one all-or-nothing tx, capped by the new `max_settle_batch_size` param (default 32).
 * (eibc) #2267 Add reputation-weighted on-demand LP selection: with `reputation_weighting_enabled` set, LPs funded by the owner of a higher-reputation x/agent agent are more likely to be offered orders first, while `reputation_weight_floor` keeps every LP selectable (disabled by default).
 * (agent) #2257 Add a proof-of-liveness heartbeat: with `agent_liveness_window_blocks` set, agent-bound eIBC LPs and validation validators must have posted an attested action within the window (disabled by default).
