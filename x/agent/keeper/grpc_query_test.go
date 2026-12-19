@@ -24,7 +24,7 @@ func submitAction(t *testing.T, ctx sdk.Context, k *keeper.Keeper, agentID strin
 		Submitter: submitter(t),
 		AgentId:   agentID,
 		Payload:   payload,
-		Token:     types.ActionNonce(agentID, payload, seq),
+		Token:     types.ActionNonce(ctx.ChainID(), agentID, payload, seq),
 	})
 	require.NoError(t, err)
 }
