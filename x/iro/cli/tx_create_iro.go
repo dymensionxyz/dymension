@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	gomath "math"
 	"strconv"
 	"strings"
 	"time"
@@ -119,6 +120,9 @@ Examples:
 			liquidityPart, err := cmd.Flags().GetFloat64(FlagLiquidityPart)
 			if err != nil {
 				return err
+			}
+			if gomath.IsNaN(liquidityPart) || gomath.IsInf(liquidityPart, 0) || liquidityPart < 0 || liquidityPart > 1 {
+				return fmt.Errorf("invalid --%s %v: must be a finite number between 0 and 1 (inclusive)", FlagLiquidityPart, liquidityPart)
 			}
 
 			vestingDuration, err := cmd.Flags().GetDuration(FlagVestingDuration)
