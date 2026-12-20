@@ -90,6 +90,41 @@ func TestCmdCreateIRO(t *testing.T) {
 			[]string{"testRollappId", "1000000", "24h", "--curve", "1.2,0.4,0", "--incentives-epochs", "-1", "--from", addr},
 			"incentives-epochs",
 		},
+		{
+			"invalid liquidity-part - NaN",
+			[]string{"testRollappId", "1000000", "24h", "--curve", "1.2,0.4,0", "--liquidity-part=NaN", "--from", addr},
+			"liquidity-part",
+		},
+		{
+			"invalid liquidity-part - +Inf",
+			[]string{"testRollappId", "1000000", "24h", "--curve", "1.2,0.4,0", "--liquidity-part=+Inf", "--from", addr},
+			"liquidity-part",
+		},
+		{
+			"invalid liquidity-part - -Inf",
+			[]string{"testRollappId", "1000000", "24h", "--curve", "1.2,0.4,0", "--liquidity-part=-Inf", "--from", addr},
+			"liquidity-part",
+		},
+		{
+			"invalid liquidity-part - negative",
+			[]string{"testRollappId", "1000000", "24h", "--curve", "1.2,0.4,0", "--liquidity-part=-0.1", "--from", addr},
+			"liquidity-part",
+		},
+		{
+			"invalid liquidity-part - above one",
+			[]string{"testRollappId", "1000000", "24h", "--curve", "1.2,0.4,0", "--liquidity-part=1.1", "--from", addr},
+			"liquidity-part",
+		},
+		{
+			"valid liquidity-part - zero",
+			[]string{"testRollappId", "1000000", "24h", "--curve", "1.2,0.4,0", "--liquidity-part=0", "--from", addr},
+			"",
+		},
+		{
+			"valid liquidity-part - one",
+			[]string{"testRollappId", "1000000", "24h", "--curve", "1.2,0.4,0", "--liquidity-part=1", "--from", addr},
+			"",
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
