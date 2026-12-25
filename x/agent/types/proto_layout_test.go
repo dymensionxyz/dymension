@@ -47,6 +47,10 @@ func TestAgentProtoFieldCompatibility(t *testing.T) {
 			},
 			"SpendRecipientAllowlist": {"bytes,13,rep,name=spend_recipient_allowlist,json=spendRecipientAllowlist,proto3", reflect.TypeOf([]string(nil))},
 			"LastActionHeight":        {"varint,14,opt,name=last_action_height,json=lastActionHeight,proto3", reflect.TypeOf(int64(0))},
+			"SpendLimitPerRecipientPerWindow": {
+				"bytes,15,opt,name=spend_limit_per_recipient_per_window,json=spendLimitPerRecipientPerWindow,proto3,customtype=cosmossdk.io/math.Int",
+				reflect.TypeOf(math.Int{}),
+			},
 		}},
 		{types.Params{}, map[string]fieldContract{
 			"MaxActionBytes":             {"varint,1,opt,name=max_action_bytes,json=maxActionBytes,proto3", reflect.TypeOf(uint64(0))},
