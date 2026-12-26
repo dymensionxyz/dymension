@@ -370,6 +370,28 @@ func TestReputationDecay_DisabledMatchesLifetimeMean(t *testing.T) {
 	require.Positive(t, revokes)
 }
 
+// While decay is disabled the two averages are equal for any number of ratings,
+// including a mean just below the next integer.
+func TestReputationDecay_DisabledIsExactForLargeAggregate(t *testing.T) {
+	ctx, k, _, _ := setupReputation(t)
+	// 9,999,999 ratings of 10000 and one of 9999
+	require.NoError(t, k.SetReputation(ctx, undecayedReputation(10_000_000, 99_999_999_999, ctx.BlockHeight())))
+
+	later := ctx.WithBlockHeight(ctx.BlockHeight() + 1000)
+	res := queryReputation(t, later, k)
+	require.Equal(t, uint32(9999), res.AverageScore)
+	require.Equal(t, uint32(9999), res.DecayedAverageScore)
+	require.Equal(t, math.LegacyNewDec(10_000_000).String(), res.RecencyWeight)
+	require.False(t, res.RecencyStale)
+
+	decayed, raw, weight, stale, found := k.ReputationScore(later, "agent1")
+	require.True(t, found)
+	require.Equal(t, uint32(9999), raw)
+	require.Equal(t, uint32(9999), decayed)
+	require.Equal(t, math.LegacyNewDec(10_000_000), weight)
+	require.False(t, stale)
+}
+
 func TestReputationDecay_ClosedForm(t *testing.T) {
 	const retention = 0.999
 	ctx, k, ms, _ := setupReputation(t)

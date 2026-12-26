@@ -77,6 +77,9 @@ func (k Keeper) ReputationScore(ctx sdk.Context, agentID string) (decayedScore, 
 	if recencyWeight.IsZero() {
 		return 0, rawScore, recencyWeight, true, true
 	}
+	if params.ReputationRetentionPerBlock.Equal(math.LegacyOneDec()) {
+		return rawScore, rawScore, recencyWeight, false, true
+	}
 	return decayedAverage(rep), rawScore, recencyWeight, false, true
 }
 
@@ -149,11 +152,11 @@ func subDecayed(rep *types.Reputation, old types.Feedback, retention math.Legacy
 }
 
 // averageTolerance absorbs the sums' rounding before the average is floored, so
-// equal scores of 8000 do not read as 7999. It is too small to lift the lifetime
-// mean of fewer than 1e7 ratings to the next integer.
+// equal scores of 8000 do not read as 7999.
 var averageTolerance = osmomath.NewDecWithPrec(1, 7)
 
-// decayedAverage returns the average score of an aggregate with nonzero weight.
+// decayedAverage returns the average score of an aggregate with nonzero weight
+// while decay is enabled.
 // It caps at MaxFeedbackScore because after a retention change the two sums can
 // clamp independently, so their ratio can exceed every individual score.
 func decayedAverage(rep types.Reputation) uint32 {
