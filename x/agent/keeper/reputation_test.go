@@ -3,6 +3,7 @@ package keeper_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	stdmath "math"
 	"math/rand"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
 	"github.com/dymensionxyz/gerr-cosmos/gerrc"
+	"github.com/osmosis-labs/osmosis/osmomath"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -61,8 +63,8 @@ func undecayedReputation(count, scoreSum, height int64) types.Reputation {
 		AgentId:          "agent1",
 		Count:            uint64(count),    //nolint:gosec
 		ScoreSum:         uint64(scoreSum), //nolint:gosec
-		WeightedScoreSum: math.LegacyNewDec(scoreSum),
-		WeightSum:        math.LegacyNewDec(count),
+		WeightedScoreSum: osmomath.NewBigDec(scoreSum),
+		WeightSum:        osmomath.NewBigDec(count),
 		LastDecayHeight:  height,
 	}
 }
@@ -401,7 +403,7 @@ func TestReputationDecay_ClosedForm(t *testing.T) {
 	require.Equal(t, uint32(4250), queryReputation(t, at(3500), k).AverageScore)
 	rep, found := k.GetReputation(ctx, "agent1")
 	require.True(t, found)
-	require.Equal(t, int64(2500), rep.LastDecayHeight)
+	require.Equal(t, int64(3200), rep.LastDecayHeight)
 }
 
 func TestReputationDecay_IdleAgentGoesStale(t *testing.T) {
@@ -673,58 +675,156 @@ func TestGenesis_FutureFeedbackHeight(t *testing.T) {
 	})
 }
 
-// The average must not drift while the weight decays toward the 18-decimal
-// precision limit, whether the aggregate is live, imported or partly revoked.
-func TestReputationDecay_AverageStableNearPrecisionLimit(t *testing.T) {
-	const last = 101
-	ctx, k, ms, _ := setupReputation(t)
-	setRetention(t, ctx, k, "0.5")
-	a, revoked := client(t), client(t)
-	for _, f := range []struct {
-		h     int64
-		cl    string
-		score uint32
-	}{{last - 1, a, 8000}, {last, client(t), 8000}, {last, revoked, 2000}} {
-		_, err := ms.SubmitFeedback(ctx.WithBlockHeight(f.h), feedbackMsg(f.cl, f.score))
-		require.NoError(t, err)
-	}
-	// revoking at a depleted weight must not round the remaining ratings
-	_, err := ms.RevokeFeedback(ctx.WithBlockHeight(last+59), types.NewMsgRevokeFeedback(revoked, "agent1"))
-	require.NoError(t, err)
+// requireScore checks that the public query, the keeper helper and a rebuild
+// from exported genesis agree on the decayed average and staleness.
+func requireScore(t *testing.T, ctx sdk.Context, k *keeper.Keeper, want uint32, stale bool) {
+	t.Helper()
+	rebuiltCtx, rebuilt, _ := setup(t)
+	rebuiltCtx = rebuiltCtx.WithBlockHeight(ctx.BlockHeight())
+	keeper.InitGenesis(rebuiltCtx, rebuilt, *keeper.ExportGenesis(ctx, k))
 
-	imported, k2, _ := setup(t)
-	keeper.InitGenesis(imported.WithBlockHeight(last+59), k2, *keeper.ExportGenesis(ctx.WithBlockHeight(last+59), k))
-
-	for name, kp := range map[string]struct {
+	for name, view := range map[string]struct {
 		ctx sdk.Context
 		k   *keeper.Keeper
-	}{"live": {ctx, k}, "imported": {imported, k2}} {
-		t.Run(name, func(t *testing.T) {
-			for gap := int64(59); gap <= 70; gap++ {
-				at := kp.ctx.WithBlockHeight(last + gap)
-				res := queryReputation(t, at, kp.k)
-				if gap <= 60 {
-					require.False(t, res.RecencyStale, "gap %d", gap)
-				}
-				if gap >= 62 {
-					require.True(t, res.RecencyStale, "gap %d", gap)
-				}
-				want := uint32(8000)
-				if res.RecencyStale {
-					want = 0
-				}
-				require.Equal(t, want, res.DecayedAverageScore, "gap %d", gap)
-				require.Equal(t, uint32(8000), res.AverageScore)
+	}{"live": {ctx, k}, "rebuilt": {rebuiltCtx, rebuilt}} {
+		res := queryReputation(t, view.ctx, view.k)
+		require.Equal(t, want, res.DecayedAverageScore, name)
+		require.Equal(t, stale, res.RecencyStale, name)
 
-				decayed, raw, weight, stale, found := kp.k.ReputationScore(at, "agent1")
-				require.True(t, found)
-				require.Equal(t, res.DecayedAverageScore, decayed)
-				require.Equal(t, res.AverageScore, raw)
-				require.Equal(t, res.RecencyWeight, weight.String())
-				require.Equal(t, res.RecencyStale, stale)
-			}
-		})
+		decayed, raw, weight, helperStale, found := view.k.ReputationScore(view.ctx, "agent1")
+		require.True(t, found, name)
+		require.Equal(t, res.DecayedAverageScore, decayed, name)
+		require.Equal(t, res.AverageScore, raw, name)
+		require.Equal(t, res.RecencyWeight, weight.String(), name)
+		require.Equal(t, res.RecencyStale, helperStale, name)
 	}
+}
+
+// A temporary rating given after a long gap must leave no trace once revoked:
+// the older ratings keep their average for as long as their weight is nonzero.
+func TestReputationDecay_TemporaryRatingLeavesNoTrace(t *testing.T) {
+	const last = 101 // height of the newest surviving rating
+	type env struct {
+		ms      types.MsgServer
+		k       *keeper.Keeper
+		ctx     sdk.Context
+		visitor string
+	}
+	submit := func(t *testing.T, e env, h int64, score uint32) {
+		t.Helper()
+		_, err := e.ms.SubmitFeedback(e.ctx.WithBlockHeight(h), feedbackMsg(e.visitor, score))
+		require.NoError(t, err)
+	}
+	revoke := func(t *testing.T, e env, h int64) {
+		t.Helper()
+		_, err := e.ms.RevokeFeedback(e.ctx.WithBlockHeight(h), types.NewMsgRevokeFeedback(e.visitor, "agent1"))
+		require.NoError(t, err)
+	}
+	visits := map[string]func(t *testing.T, e env, h int64){
+		"none": func(*testing.T, env, int64) {},
+		"submit then revoke": func(t *testing.T, e env, h int64) {
+			submit(t, e, h, 2000)
+			revoke(t, e, h)
+		},
+		"submit, overwrite, revoke": func(t *testing.T, e env, h int64) {
+			submit(t, e, h, 2000)
+			submit(t, e, h, 10000)
+			revoke(t, e, h)
+		},
+		"overwrite an old rating, then revoke": func(t *testing.T, e env, h int64) {
+			submit(t, e, last, 500)
+			submit(t, e, h, 2000)
+			revoke(t, e, h)
+		},
+		"submit early, revoke late": func(t *testing.T, e env, h int64) {
+			submit(t, e, last, 2000)
+			revoke(t, e, h)
+		},
+		"repeated": func(t *testing.T, e env, h int64) {
+			for i := 0; i < 200; i++ {
+				submit(t, e, h, uint32(i*50)) //nolint:gosec
+				revoke(t, e, h)
+			}
+		},
+	}
+	for name, visit := range visits {
+		for _, tc := range []struct {
+			retention string
+			first     uint32 // rated one block before second
+			second    uint32
+			want      uint32
+			gap       int64
+			stale     bool
+		}{
+			{"0.5", 8000, 8000, 8000, 60, false}, // weight 1.3e-18
+			{"0.5", 8000, 8000, 0, 61, true},     // weight 6.5e-19
+			{"0.5", 8000, 8000, 8000, 30, false},
+			{"0.5", 9000, 3000, 5000, 60, false}, // (0.5*9000 + 3000) / 1.5
+			{"0.5", 0, 9000, 6000, 60, false},
+			// ~60 half-lives at the documented reference retention
+			{"0.999999306852819", 8000, 8000, 8000, 60_000_000, false},
+			{"0.999999306852819", 8000, 8000, 0, 62_000_000, true},
+		} {
+			t.Run(fmt.Sprintf("%s/%s/%d,%d/gap %d", name, tc.retention, tc.first, tc.second, tc.gap), func(t *testing.T) {
+				ctx, k, ms, _ := setupReputation(t)
+				setRetention(t, ctx, k, tc.retention)
+				_, err := ms.SubmitFeedback(ctx.WithBlockHeight(last-1), feedbackMsg(client(t), tc.first))
+				require.NoError(t, err)
+				_, err = ms.SubmitFeedback(ctx.WithBlockHeight(last), feedbackMsg(client(t), tc.second))
+				require.NoError(t, err)
+
+				visit(t, env{ms, k, ctx, client(t)}, last+tc.gap)
+				requireScore(t, ctx.WithBlockHeight(last+tc.gap), k, tc.want, tc.stale)
+			})
+		}
+	}
+}
+
+// Random submits, overwrites and revokes with gaps up to the precision limit
+// stay within a point of the closed form over the surviving ratings.
+func TestReputationDecay_RandomSequenceMatchesClosedForm(t *testing.T) {
+	ctx, k, ms, _ := setupReputation(t)
+	setRetention(t, ctx, k, "0.5")
+	rng := rand.New(rand.NewSource(3)) //nolint:gosec
+	clients := []string{client(t), client(t), client(t), client(t), client(t)}
+	live := map[string]rating{}
+
+	var checked, depleted int
+	for i := 0; i < 3000; i++ {
+		if rng.Intn(3) == 0 {
+			ctx = ctx.WithBlockHeight(ctx.BlockHeight() + rng.Int63n(60))
+		}
+		cl := clients[rng.Intn(len(clients))]
+		if _, had := live[cl]; had && rng.Intn(2) == 0 {
+			_, err := ms.RevokeFeedback(ctx, types.NewMsgRevokeFeedback(cl, "agent1"))
+			require.NoError(t, err)
+			delete(live, cl)
+		} else {
+			score := uint32(rng.Intn(types.MaxFeedbackScore + 1)) //nolint:gosec
+			_, err := ms.SubmitFeedback(ctx, feedbackMsg(cl, score))
+			require.NoError(t, err)
+			live[cl] = rating{score, ctx.BlockHeight()}
+		}
+
+		var scoreSum, weightSum float64
+		for _, r := range live {
+			w := stdmath.Pow(0.5, float64(ctx.BlockHeight()-r.height))
+			scoreSum += w * float64(r.score)
+			weightSum += w
+		}
+		if weightSum < 1.001e-18 { // also covers no ratings left
+			continue
+		}
+		res := queryReputation(t, ctx, k)
+		require.False(t, res.RecencyStale, "step %d", i)
+		require.InDelta(t, scoreSum/weightSum, float64(res.DecayedAverageScore), 1, "step %d", i)
+		checked++
+		if weightSum < 1e-9 {
+			depleted++
+		}
+	}
+	require.Greater(t, checked, 1000)
+	require.Greater(t, depleted, 50, "the run must reach nearly depleted weights")
 }
 
 // v6Params is the wire encoding of the current defaults without the retention

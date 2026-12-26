@@ -2,10 +2,12 @@ package keeper
 
 import (
 	"errors"
+	"math/big"
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/osmosis-labs/osmosis/osmomath"
 
 	"github.com/dymensionxyz/dymension/v3/x/agent/types"
 )
@@ -70,8 +72,12 @@ func (k Keeper) ReputationScore(ctx sdk.Context, agentID string) (decayedScore, 
 	}
 	// average fits uint32: every score is <= MaxFeedbackScore, so the mean is too.
 	rawScore = uint32(rep.ScoreSum / rep.Count) //nolint:gosec
-	decayedScore, recencyWeight = decayedView(rep, ctx.BlockHeight(), params.ReputationRetentionPerBlock)
-	return decayedScore, rawScore, recencyWeight, recencyWeight.IsZero(), true
+	rollForward(&rep, ctx.BlockHeight(), params.ReputationRetentionPerBlock)
+	recencyWeight = rep.WeightSum.SDKDec()
+	if recencyWeight.IsZero() {
+		return 0, rawScore, recencyWeight, true, true
+	}
+	return decayedAverage(rep), rawScore, recencyWeight, false, true
 }
 
 // RebaseFeedbackHeights re-expresses every feedback height relative to height
@@ -95,25 +101,23 @@ func (k Keeper) RebaseFeedbackHeights(ctx sdk.Context, height int64) error {
 }
 
 // decayWeight is the weight at height h of a unit entered at height from <= h.
-func decayWeight(retention math.LegacyDec, from, h int64) math.LegacyDec {
-	return retention.Power(uint64(h - from)) //nolint:gosec // no entry or aggregate is ahead of the chain
-}
-
-// resetIfDisabled makes the weighted sums track the lifetime totals while decay
-// is disabled. The two averages then agree even after decay was on, and
-// last_decay_height stays current so enabling decay later does not age fresh
-// feedback. The flip side is that enabling decay ages the whole aggregate from
-// its last write while disabled, not each feedback from its own height.
-func resetIfDisabled(rep *types.Reputation, h int64, retention math.LegacyDec) {
-	if retention.Equal(math.LegacyOneDec()) {
-		setUndecayed(rep, h)
-	}
+func decayWeight(retention math.LegacyDec, from, h int64) osmomath.BigDec {
+	return osmomath.BigDecFromSDKDec(retention).PowerInteger(uint64(h - from)) //nolint:gosec // no entry or aggregate is ahead of the chain
 }
 
 // rollForward decays the weighted sums to height h.
+//
+// The sums carry 36 decimals while feedback counts as fresh down to a weight of
+// 1e-18, so the older ratings' average survives any later submit, overwrite or
+// revoke for as long as they have a reportable weight.
 func rollForward(rep *types.Reputation, h int64, retention math.LegacyDec) {
-	resetIfDisabled(rep, h, retention)
-	if rep.LastDecayHeight == h {
+	if retention.Equal(math.LegacyOneDec()) {
+		// Tracking the lifetime totals while decay is disabled keeps the two
+		// averages equal even after decay was on, and keeps last_decay_height
+		// current so enabling decay later does not age fresh feedback. The flip
+		// side is that enabling decay ages the whole aggregate from its last write
+		// while disabled, not each feedback from its own height.
+		setUndecayed(rep, h)
 		return
 	}
 	f := decayWeight(retention, rep.LastDecayHeight, h)
@@ -124,12 +128,12 @@ func rollForward(rep *types.Reputation, h int64, retention math.LegacyDec) {
 
 // setUndecayed sets the weighted sums to the lifetime totals.
 func setUndecayed(rep *types.Reputation, h int64) {
-	rep.WeightedScoreSum = math.LegacyNewDecFromInt(math.NewIntFromUint64(rep.ScoreSum))
-	rep.WeightSum = math.LegacyNewDecFromInt(math.NewIntFromUint64(rep.Count))
+	rep.WeightedScoreSum = osmomath.NewDecFromBigInt(new(big.Int).SetUint64(rep.ScoreSum))
+	rep.WeightSum = osmomath.NewDecFromBigInt(new(big.Int).SetUint64(rep.Count))
 	rep.LastDecayHeight = h
 }
 
-func addDecayed(rep *types.Reputation, score uint32, weight math.LegacyDec) {
+func addDecayed(rep *types.Reputation, score uint32, weight osmomath.BigDec) {
 	rep.WeightedScoreSum = rep.WeightedScoreSum.Add(weight.MulInt64(int64(score)))
 	rep.WeightSum = rep.WeightSum.Add(weight)
 }
@@ -139,31 +143,20 @@ func addDecayed(rep *types.Reputation, score uint32, weight math.LegacyDec) {
 // contribution exceed what the sums still hold, hence the clamp.
 func subDecayed(rep *types.Reputation, old types.Feedback, retention math.LegacyDec) {
 	w := decayWeight(retention, old.Height, rep.LastDecayHeight)
-	zero := math.LegacyZeroDec()
-	rep.WeightedScoreSum = math.LegacyMaxDec(rep.WeightedScoreSum.Sub(w.MulInt64(int64(old.Score))), zero)
-	rep.WeightSum = math.LegacyMaxDec(rep.WeightSum.Sub(w), zero)
+	zero := osmomath.ZeroDec()
+	rep.WeightedScoreSum = osmomath.MaxDec(rep.WeightedScoreSum.Sub(w.MulInt64(int64(old.Score))), zero)
+	rep.WeightSum = osmomath.MaxDec(rep.WeightSum.Sub(w), zero)
 }
 
-// decayedView returns the decayed average and weight at height h. The common
-// decay factor cancels out of the average, so it is taken from the undecayed
-// sums: once the weight nears the decimal precision, rounding the two sums
-// separately would distort their ratio.
-func decayedView(rep types.Reputation, h int64, retention math.LegacyDec) (uint32, math.LegacyDec) {
-	resetIfDisabled(&rep, h, retention)
-	avg := decayedAverage(rep)
-	rollForward(&rep, h, retention)
-	if rep.WeightSum.IsZero() {
-		avg = 0
-	}
-	return avg, rep.WeightSum
-}
+// averageTolerance absorbs the sums' rounding before the average is floored, so
+// equal scores of 8000 do not read as 7999. It is too small to lift the lifetime
+// mean of fewer than 1e7 ratings to the next integer.
+var averageTolerance = osmomath.NewDecWithPrec(1, 7)
 
-// decayedAverage caps at MaxFeedbackScore because the two sums round and clamp
-// independently, so their ratio can exceed every individual score.
+// decayedAverage returns the average score of an aggregate with nonzero weight.
+// It caps at MaxFeedbackScore because after a retention change the two sums can
+// clamp independently, so their ratio can exceed every individual score.
 func decayedAverage(rep types.Reputation) uint32 {
-	if rep.WeightSum.IsZero() {
-		return 0
-	}
-	avg := rep.WeightedScoreSum.QuoTruncate(rep.WeightSum)
-	return uint32(math.LegacyMinDec(avg, math.LegacyNewDec(types.MaxFeedbackScore)).TruncateInt64()) //nolint:gosec // within 0..MaxFeedbackScore
+	avg := rep.WeightedScoreSum.Quo(rep.WeightSum).Add(averageTolerance)
+	return uint32(osmomath.MinDec(avg, osmomath.NewBigDec(types.MaxFeedbackScore)).TruncateInt64()) //nolint:gosec // within 0..MaxFeedbackScore
 }

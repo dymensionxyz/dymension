@@ -7,9 +7,9 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
-	"cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/dymensionxyz/sdk-utils/utils/uevent"
+	"github.com/osmosis-labs/osmosis/osmomath"
 
 	"github.com/dymensionxyz/dymension/v3/x/agent/types"
 )
@@ -68,7 +68,7 @@ func (k msgServer) SubmitFeedback(goCtx context.Context, msg *types.MsgSubmitFee
 		rep.Count++
 		rep.ScoreSum += uint64(msg.Score)
 	}
-	addDecayed(&rep, msg.Score, math.LegacyOneDec())
+	addDecayed(&rep, msg.Score, osmomath.OneDec())
 
 	fb := types.Feedback{
 		AgentId:     msg.AgentId,
@@ -121,9 +121,7 @@ func (k msgServer) RevokeFeedback(goCtx context.Context, msg *types.MsgRevokeFee
 	if err != nil {
 		return nil, errorsmod.Wrap(err, "get reputation")
 	}
-	// The sums stay at their last decay height: decaying them first would round
-	// the remaining feedback's average for nothing.
-	resetIfDisabled(&rep, ctx.BlockHeight(), params.ReputationRetentionPerBlock)
+	rollForward(&rep, ctx.BlockHeight(), params.ReputationRetentionPerBlock)
 	subDecayed(&rep, old, params.ReputationRetentionPerBlock)
 	rep.Count--
 	rep.ScoreSum -= uint64(old.Score)
