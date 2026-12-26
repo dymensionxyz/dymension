@@ -62,7 +62,7 @@ func (k msgServer) SubmitFeedback(goCtx context.Context, msg *types.MsgSubmitFee
 	h, retention := ctx.BlockHeight(), params.ReputationRetentionPerBlock
 	rollForward(&rep, h, retention)
 	if old, hadOld := k.GetFeedback(ctx, msg.AgentId, msg.Client); hadOld {
-		subDecayed(&rep, old, h, retention)
+		subDecayed(&rep, old, retention)
 		rep.ScoreSum = rep.ScoreSum - uint64(old.Score) + uint64(msg.Score)
 	} else {
 		rep.Count++
@@ -121,9 +121,10 @@ func (k msgServer) RevokeFeedback(goCtx context.Context, msg *types.MsgRevokeFee
 	if err != nil {
 		return nil, errorsmod.Wrap(err, "get reputation")
 	}
-	h, retention := ctx.BlockHeight(), params.ReputationRetentionPerBlock
-	rollForward(&rep, h, retention)
-	subDecayed(&rep, old, h, retention)
+	// The sums stay at their last decay height: decaying them first would round
+	// the remaining feedback's average for nothing.
+	resetIfDisabled(&rep, ctx.BlockHeight(), params.ReputationRetentionPerBlock)
+	subDecayed(&rep, old, params.ReputationRetentionPerBlock)
 	rep.Count--
 	rep.ScoreSum -= uint64(old.Score)
 	if rep.Count == 0 {

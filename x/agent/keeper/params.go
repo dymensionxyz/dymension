@@ -7,11 +7,15 @@ import (
 )
 
 func (k Keeper) SetParams(ctx sdk.Context, params types.Params) error {
-	return k.params.Set(ctx, params)
+	return k.params.Set(ctx, params.WithDefaultRetention())
 }
 
 func (k Keeper) GetParams(ctx sdk.Context) (types.Params, error) {
-	return k.params.Get(ctx)
+	params, err := k.params.Get(ctx)
+	if err != nil {
+		return types.Params{}, err
+	}
+	return params.WithDefaultRetention(), nil
 }
 
 func (k Keeper) AgentRegistrationFee(ctx sdk.Context) (sdk.Coin, error) {

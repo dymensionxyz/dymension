@@ -1,6 +1,7 @@
 package keeper_test
 
 import (
+	"encoding/json"
 	"errors"
 	stdmath "math"
 	"math/rand"
@@ -8,14 +9,20 @@ import (
 	"testing"
 
 	"cosmossdk.io/math"
+	"cosmossdk.io/store/rootmulti"
+	storetypes "cosmossdk.io/store/types"
+	"github.com/cosmos/cosmos-sdk/codec"
+	cdctypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/testutil/testdata"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
 	"github.com/dymensionxyz/gerr-cosmos/gerrc"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/dymensionxyz/dymension/v3/app/apptesting"
+	"github.com/dymensionxyz/dymension/v3/x/agent"
 	"github.com/dymensionxyz/dymension/v3/x/agent/keeper"
 	"github.com/dymensionxyz/dymension/v3/x/agent/types"
 	"github.com/dymensionxyz/dymension/v3/x/common/tee"
@@ -394,7 +401,7 @@ func TestReputationDecay_ClosedForm(t *testing.T) {
 	require.Equal(t, uint32(4250), queryReputation(t, at(3500), k).AverageScore)
 	rep, found := k.GetReputation(ctx, "agent1")
 	require.True(t, found)
-	require.Equal(t, int64(3200), rep.LastDecayHeight)
+	require.Equal(t, int64(2500), rep.LastDecayHeight)
 }
 
 func TestReputationDecay_IdleAgentGoesStale(t *testing.T) {
@@ -504,8 +511,30 @@ func TestReputationDecay_OverwriteThenRevoke(t *testing.T) {
 	requireClosedForm(t, at(1200), k, 0.999, rating{4000, 200})
 }
 
-// Feedback given while decay is disabled must start aging from when it was
-// given, not from genesis or the upgrade, once governance enables decay.
+// Enabling decay ages the aggregate from its last write while disabled. With
+// several clients that is the newest feedback's height, so older ratings are
+// under-aged: the accepted drift across a retention change. It fades as new
+// feedback arrives.
+func TestReputationDecay_EnableWithSeveralClients(t *testing.T) {
+	ctx, k, ms, _ := setupReputation(t)
+	at := func(h int64) sdk.Context { return ctx.WithBlockHeight(h) }
+	_, err := ms.SubmitFeedback(at(1), feedbackMsg(client(t), 10000))
+	require.NoError(t, err)
+	_, err = ms.SubmitFeedback(at(100), feedbackMsg(client(t), 0))
+	require.NoError(t, err)
+
+	setRetention(t, ctx, k, "0.5")
+	// aging each rating from its own height would give ~0
+	requireClosedForm(t, at(101), k, 0.5, rating{10000, 100}, rating{0, 100})
+	require.Equal(t, uint32(5000), queryReputation(t, at(101), k).DecayedAverageScore)
+
+	_, err = ms.SubmitFeedback(at(120), feedbackMsg(client(t), 0))
+	require.NoError(t, err)
+	require.Zero(t, queryReputation(t, at(120), k).DecayedAverageScore)
+}
+
+// A lone rating given while decay is disabled starts aging from when it was
+// given, not from genesis or the upgrade, once decay is enabled.
 func TestReputationDecay_EnableAndDisable(t *testing.T) {
 	ctx, k, ms, _ := setupReputation(t)
 	ctx = ctx.WithBlockHeight(1_000_000)
@@ -599,16 +628,204 @@ func TestGenesis_PreservesReputationDecay(t *testing.T) {
 }
 
 // Heights ahead of the importing chain (an export that was not rebased) count
-// as fresh rather than wrapping into a huge age.
-func TestGenesis_FutureFeedbackHeightCountsAsFresh(t *testing.T) {
+// as given at import, consistently for every later operation.
+func TestGenesis_FutureFeedbackHeight(t *testing.T) {
+	const retention, importHeight = 0.5, 10
+	a, b := client(t), client(t)
+	load := func(t *testing.T) (sdk.Context, *keeper.Keeper, types.MsgServer) {
+		ctx, k, ms, own := setupReputation(t)
+		g := types.DefaultGenesis()
+		params, err := k.GetParams(ctx)
+		require.NoError(t, err)
+		g.Params = params
+		g.Params.ReputationRetentionPerBlock = math.LegacyNewDecWithPrec(5, 1)
+		g.Agents = []types.Agent{{Id: "agent1", Owner: own, Active: true, ActionSeq: 1}}
+		for _, cl := range []string{a, b} {
+			g.Feedbacks = append(g.Feedbacks, types.Feedback{AgentId: "agent1", Client: cl, Score: 9000, Tag1: "liveness", Height: importHeight + 100})
+		}
+		require.NoError(t, g.Validate())
+		keeper.InitGenesis(ctx, k, *g)
+		requireClosedForm(t, ctx, k, retention, rating{9000, importHeight}, rating{9000, importHeight})
+		return ctx, k, ms
+	}
+
+	t.Run("revoke", func(t *testing.T) {
+		ctx, k, ms := load(t)
+		ctx = ctx.WithBlockHeight(importHeight + 1)
+		_, err := ms.RevokeFeedback(ctx, types.NewMsgRevokeFeedback(a, "agent1"))
+		require.NoError(t, err)
+		requireClosedForm(t, ctx, k, retention, rating{9000, importHeight})
+	})
+	t.Run("overwrite", func(t *testing.T) {
+		ctx, k, ms := load(t)
+		ctx = ctx.WithBlockHeight(importHeight + 1)
+		_, err := ms.SubmitFeedback(ctx, feedbackMsg(a, 3000))
+		require.NoError(t, err)
+		requireClosedForm(t, ctx, k, retention, rating{3000, importHeight + 1}, rating{9000, importHeight})
+	})
+	t.Run("export and import", func(t *testing.T) {
+		ctx, k, _ := load(t)
+		ctx = ctx.WithBlockHeight(importHeight + 3)
+		ctx2, k2, _ := setup(t)
+		ctx2 = ctx2.WithBlockHeight(importHeight + 3)
+		keeper.InitGenesis(ctx2, k2, *keeper.ExportGenesis(ctx, k))
+		requireClosedForm(t, ctx2, k2, retention, rating{9000, importHeight}, rating{9000, importHeight})
+	})
+}
+
+// The average must not drift while the weight decays toward the 18-decimal
+// precision limit, whether the aggregate is live, imported or partly revoked.
+func TestReputationDecay_AverageStableNearPrecisionLimit(t *testing.T) {
+	const last = 101
+	ctx, k, ms, _ := setupReputation(t)
+	setRetention(t, ctx, k, "0.5")
+	a, revoked := client(t), client(t)
+	for _, f := range []struct {
+		h     int64
+		cl    string
+		score uint32
+	}{{last - 1, a, 8000}, {last, client(t), 8000}, {last, revoked, 2000}} {
+		_, err := ms.SubmitFeedback(ctx.WithBlockHeight(f.h), feedbackMsg(f.cl, f.score))
+		require.NoError(t, err)
+	}
+	// revoking at a depleted weight must not round the remaining ratings
+	_, err := ms.RevokeFeedback(ctx.WithBlockHeight(last+59), types.NewMsgRevokeFeedback(revoked, "agent1"))
+	require.NoError(t, err)
+
+	imported, k2, _ := setup(t)
+	keeper.InitGenesis(imported.WithBlockHeight(last+59), k2, *keeper.ExportGenesis(ctx.WithBlockHeight(last+59), k))
+
+	for name, kp := range map[string]struct {
+		ctx sdk.Context
+		k   *keeper.Keeper
+	}{"live": {ctx, k}, "imported": {imported, k2}} {
+		t.Run(name, func(t *testing.T) {
+			for gap := int64(59); gap <= 70; gap++ {
+				at := kp.ctx.WithBlockHeight(last + gap)
+				res := queryReputation(t, at, kp.k)
+				if gap <= 60 {
+					require.False(t, res.RecencyStale, "gap %d", gap)
+				}
+				if gap >= 62 {
+					require.True(t, res.RecencyStale, "gap %d", gap)
+				}
+				want := uint32(8000)
+				if res.RecencyStale {
+					want = 0
+				}
+				require.Equal(t, want, res.DecayedAverageScore, "gap %d", gap)
+				require.Equal(t, uint32(8000), res.AverageScore)
+
+				decayed, raw, weight, stale, found := kp.k.ReputationScore(at, "agent1")
+				require.True(t, found)
+				require.Equal(t, res.DecayedAverageScore, decayed)
+				require.Equal(t, res.AverageScore, raw)
+				require.Equal(t, res.RecencyWeight, weight.String())
+				require.Equal(t, res.RecencyStale, stale)
+			}
+		})
+	}
+}
+
+// v6Params is the wire encoding of the current defaults without the retention
+// field, as stored before consensus version 7.
+func v6Params(t *testing.T) []byte {
+	t.Helper()
+	params := types.DefaultParams()
+	bz, err := params.Marshal()
+	require.NoError(t, err)
+	var out []byte
+	for len(bz) > 0 {
+		num, _, n := protowire.ConsumeField(bz)
+		require.Positive(t, n)
+		if num != 14 {
+			out = append(out, bz[:n]...)
+		}
+		bz = bz[n:]
+	}
+	require.Less(t, len(out), params.Size())
+	return out
+}
+
+// A node upgraded to version 7 still answers queries at retained heights from
+// before the migration, where the new fields are absent from the store.
+func TestAgentReputation_HistoricalV6State(t *testing.T) {
 	ctx, k, _ := setup(t)
-	g := types.DefaultGenesis()
-	g.Params.ReputationRetentionPerBlock = math.LegacyNewDecWithPrec(5, 1)
-	g.Feedbacks = []types.Feedback{{AgentId: "agent1", Client: "c", Score: 9000, Tag1: "liveness", Height: 1_000_000}}
-	keeper.InitGenesis(ctx, k, *g)
-	res := queryReputation(t, ctx, k)
-	require.Equal(t, uint32(9000), res.DecayedAverageScore)
-	require.Equal(t, math.LegacyOneDec().String(), res.RecencyWeight)
+	cms, ok := ctx.MultiStore().(*rootmulti.Store)
+	require.True(t, ok)
+	kv, ok := cms.GetStoreByName(types.StoreKey).(storetypes.KVStore)
+	require.True(t, ok)
+
+	var rep []byte
+	rep = protowire.AppendTag(rep, 1, protowire.BytesType)
+	rep = protowire.AppendString(rep, "agent1")
+	rep = protowire.AppendTag(rep, 2, protowire.VarintType)
+	rep = protowire.AppendVarint(rep, 3)
+	rep = protowire.AppendTag(rep, 3, protowire.VarintType)
+	rep = protowire.AppendVarint(rep, 20000)
+	paramsKey, repKey := types.KeyParams, append(append([]byte{}, types.KeyReputation...), "agent1"...)
+	kv.Set(paramsKey, v6Params(t))
+	kv.Set(repKey, rep)
+	v6 := cms.Commit().Version
+
+	require.NoError(t, keeper.NewMigrator(*k).Migrate6to7(ctx))
+	cms.Commit()
+
+	old, err := cms.CacheMultiStoreWithVersion(v6)
+	require.NoError(t, err)
+	hist := ctx.WithMultiStore(old)
+	res := queryReputation(t, hist, k)
+	require.Equal(t, uint32(6666), res.AverageScore)
+	require.Equal(t, uint32(6666), res.DecayedAverageScore)
+	require.Equal(t, math.LegacyNewDec(3).String(), res.RecencyWeight)
+	require.False(t, res.RecencyStale)
+	require.Equal(t, undecayedReputation(3, 20000, ctx.BlockHeight()), res.Reputation)
+	_, err = k.Params(hist, &types.QueryParamsRequest{})
+	require.NoError(t, err)
+
+	oldKV := old.GetKVStore(cms.StoreKeysByName()[types.StoreKey])
+	require.Equal(t, rep, oldKV.Get(repKey), "reads must not write")
+	require.Equal(t, v6Params(t), oldKV.Get(paramsKey), "reads must not write")
+	require.Equal(t, uint32(6666), queryReputation(t, ctx, k).DecayedAverageScore)
+}
+
+func TestGenesis_V6ExportImports(t *testing.T) {
+	ctx, k, ms, _ := setupReputation(t)
+	for _, score := range []uint32{9000, 4000} {
+		_, err := ms.SubmitFeedback(ctx, feedbackMsg(client(t), score))
+		require.NoError(t, err)
+	}
+	cdc := codec.NewProtoCodec(cdctypes.NewInterfaceRegistry())
+	withRetention := func(retention any) json.RawMessage {
+		var g map[string]any
+		require.NoError(t, json.Unmarshal(cdc.MustMarshalJSON(keeper.ExportGenesis(ctx, k)), &g))
+		params, ok := g["params"].(map[string]any)
+		require.True(t, ok)
+		require.Contains(t, params, "reputation_retention_per_block")
+		if retention == nil {
+			delete(params, "reputation_retention_per_block")
+		} else {
+			params["reputation_retention_per_block"] = retention
+		}
+		bz, err := json.Marshal(g)
+		require.NoError(t, err)
+		return bz
+	}
+
+	ctx2, k2, _ := setup(t)
+	module := agent.NewAppModule(cdc, k2)
+	require.NoError(t, module.ValidateGenesis(cdc, nil, withRetention(nil)))
+	for _, bad := range []string{"0", "-0.1", "1.1"} {
+		require.ErrorContains(t, module.ValidateGenesis(cdc, nil, withRetention(bad)), "reputation retention")
+	}
+
+	module.InitGenesis(ctx2, cdc, withRetention(nil))
+	params, err := k2.GetParams(ctx2)
+	require.NoError(t, err)
+	require.Equal(t, math.LegacyOneDec(), params.ReputationRetentionPerBlock)
+	res := queryReputation(t, ctx2.WithBlockHeight(5000), k2)
+	require.Equal(t, uint32(6500), res.AverageScore)
+	require.Equal(t, uint32(6500), res.DecayedAverageScore)
 }
 
 func TestGenesisValidate_Feedbacks(t *testing.T) {

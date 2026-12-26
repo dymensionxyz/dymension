@@ -48,6 +48,10 @@ func (k Keeper) GetReputation(ctx sdk.Context, agentID string) (types.Reputation
 		}
 		panic(err)
 	}
+	if rep.WeightSum.IsNil() {
+		// historical state older than consensus version 7
+		setUndecayed(&rep, ctx.BlockHeight())
+	}
 	return rep, true
 }
 
@@ -64,10 +68,10 @@ func (k Keeper) ReputationScore(ctx sdk.Context, agentID string) (decayedScore, 
 	if err != nil {
 		panic(err)
 	}
-	rollForward(&rep, ctx.BlockHeight(), params.ReputationRetentionPerBlock)
 	// average fits uint32: every score is <= MaxFeedbackScore, so the mean is too.
 	rawScore = uint32(rep.ScoreSum / rep.Count) //nolint:gosec
-	return decayedAverage(rep), rawScore, rep.WeightSum, rep.WeightSum.IsZero(), true
+	decayedScore, recencyWeight = decayedView(rep, ctx.BlockHeight(), params.ReputationRetentionPerBlock)
+	return decayedScore, rawScore, recencyWeight, recencyWeight.IsZero(), true
 }
 
 // RebaseFeedbackHeights re-expresses every feedback height relative to height
@@ -90,21 +94,25 @@ func (k Keeper) RebaseFeedbackHeights(ctx sdk.Context, height int64) error {
 	return nil
 }
 
-// decayWeight is the weight at height h of a unit entered at height from.
-// Imported genesis feedback may claim a future height; it counts as age zero.
+// decayWeight is the weight at height h of a unit entered at height from <= h.
 func decayWeight(retention math.LegacyDec, from, h int64) math.LegacyDec {
-	return retention.Power(uint64(max(h-from, 0))) //nolint:gosec // clamped at zero
+	return retention.Power(uint64(h - from)) //nolint:gosec // no entry or aggregate is ahead of the chain
+}
+
+// resetIfDisabled makes the weighted sums track the lifetime totals while decay
+// is disabled. The two averages then agree even after decay was on, and
+// last_decay_height stays current so enabling decay later does not age fresh
+// feedback. The flip side is that enabling decay ages the whole aggregate from
+// its last write while disabled, not each feedback from its own height.
+func resetIfDisabled(rep *types.Reputation, h int64, retention math.LegacyDec) {
+	if retention.Equal(math.LegacyOneDec()) {
+		setUndecayed(rep, h)
+	}
 }
 
 // rollForward decays the weighted sums to height h.
 func rollForward(rep *types.Reputation, h int64, retention math.LegacyDec) {
-	if retention.Equal(math.LegacyOneDec()) {
-		// Tracking the lifetime totals while decay is disabled keeps the two
-		// averages equal even after decay was on, and keeps last_decay_height
-		// current so enabling decay later does not age fresh feedback.
-		setUndecayed(rep, h)
-		return
-	}
+	resetIfDisabled(rep, h, retention)
 	if rep.LastDecayHeight == h {
 		return
 	}
@@ -126,14 +134,28 @@ func addDecayed(rep *types.Reputation, score uint32, weight math.LegacyDec) {
 	rep.WeightSum = rep.WeightSum.Add(weight)
 }
 
-// subDecayed removes old's current contribution from sums already rolled to h.
+// subDecayed removes old's contribution as of the height the sums are at.
 // Rounding, or a retention change since old was submitted, can make that
 // contribution exceed what the sums still hold, hence the clamp.
-func subDecayed(rep *types.Reputation, old types.Feedback, h int64, retention math.LegacyDec) {
-	w := decayWeight(retention, old.Height, h)
+func subDecayed(rep *types.Reputation, old types.Feedback, retention math.LegacyDec) {
+	w := decayWeight(retention, old.Height, rep.LastDecayHeight)
 	zero := math.LegacyZeroDec()
 	rep.WeightedScoreSum = math.LegacyMaxDec(rep.WeightedScoreSum.Sub(w.MulInt64(int64(old.Score))), zero)
 	rep.WeightSum = math.LegacyMaxDec(rep.WeightSum.Sub(w), zero)
+}
+
+// decayedView returns the decayed average and weight at height h. The common
+// decay factor cancels out of the average, so it is taken from the undecayed
+// sums: once the weight nears the decimal precision, rounding the two sums
+// separately would distort their ratio.
+func decayedView(rep types.Reputation, h int64, retention math.LegacyDec) (uint32, math.LegacyDec) {
+	resetIfDisabled(&rep, h, retention)
+	avg := decayedAverage(rep)
+	rollForward(&rep, h, retention)
+	if rep.WeightSum.IsZero() {
+		avg = 0
+	}
+	return avg, rep.WeightSum
 }
 
 // decayedAverage caps at MaxFeedbackScore because the two sums round and clamp

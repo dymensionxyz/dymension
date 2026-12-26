@@ -65,6 +65,15 @@ func DefaultParams() Params {
 	}
 }
 
+// WithDefaultRetention fills in a retention that is absent, as opposed to zero:
+// state and genesis files older than consensus version 7 do not carry it.
+func (p Params) WithDefaultRetention() Params {
+	if p.ReputationRetentionPerBlock.IsNil() {
+		p.ReputationRetentionPerBlock = DefaultReputationRetentionPerBlock
+	}
+	return p
+}
+
 func (p Params) Validate() error {
 	if err := p.AgentRegistrationFee.Validate(); err != nil {
 		return fmt.Errorf("agent registration fee: %w", err)
@@ -99,7 +108,7 @@ func (p Params) Validate() error {
 	if p.MaxSettleBatchSize == 0 {
 		return fmt.Errorf("max settle batch size must be positive")
 	}
-	if r := p.ReputationRetentionPerBlock; r.IsNil() || !r.IsPositive() || r.GT(math.LegacyOneDec()) {
+	if r := p.WithDefaultRetention().ReputationRetentionPerBlock; !r.IsPositive() || r.GT(math.LegacyOneDec()) {
 		return fmt.Errorf("reputation retention per block must be in (0, 1]: %s", r)
 	}
 	return nil

@@ -45,6 +45,8 @@ func TestParams_Validate(t *testing.T) {
 		p.ReputationRetentionPerBlock = math.LegacyMustNewDecFromStr(retention)
 		require.Equal(t, valid, p.Validate() == nil, retention)
 	}
+	// absent, as in a genesis file older than the field, means decay disabled
 	p.ReputationRetentionPerBlock = math.LegacyDec{}
-	require.Error(t, p.Validate())
+	require.NoError(t, p.Validate())
+	require.Equal(t, math.LegacyOneDec(), p.WithDefaultRetention().ReputationRetentionPerBlock)
 }
