@@ -81,3 +81,31 @@ func (m Migrator) Migrate5to6(ctx sdk.Context) error {
 	params.MaxSettleBatchSize = types.DefaultMaxSettleBatchSize
 	return m.k.SetParams(ctx, params)
 }
+
+// Migrate6to7 initializes reputation decay (disabled) and seeds every
+// aggregate's weighted sums from its lifetime totals as of the upgrade height.
+func (m Migrator) Migrate6to7(ctx sdk.Context) error {
+	params, err := m.k.GetParams(ctx)
+	if err != nil {
+		return err
+	}
+	params.ReputationRetentionPerBlock = types.DefaultReputationRetentionPerBlock
+	if err := m.k.SetParams(ctx, params); err != nil {
+		return err
+	}
+	iter, err := m.k.reputation.Iterate(ctx, nil)
+	if err != nil {
+		return err
+	}
+	reps, err := iter.Values()
+	if err != nil {
+		return err
+	}
+	for _, rep := range reps {
+		setUndecayed(&rep, ctx.BlockHeight())
+		if err := m.k.SetReputation(ctx, rep); err != nil {
+			return err
+		}
+	}
+	return nil
+}

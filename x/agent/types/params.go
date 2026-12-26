@@ -3,6 +3,8 @@ package types
 import (
 	"fmt"
 
+	"cosmossdk.io/math"
+
 	commontypes "github.com/dymensionxyz/dymension/v3/x/common/types"
 )
 
@@ -39,6 +41,11 @@ const DefaultMaxTransferDeadlineHorizonBlocks = 7200
 // DefaultMaxSettleBatchSize bounds the vouchers settled by one batch tx.
 const DefaultMaxSettleBatchSize = 32
 
+// DefaultReputationRetentionPerBlock disables reputation decay. For a
+// half-life of H blocks use 0.5^(1/H), e.g. 0.999999306852819 for H = 1_000_000
+// (~69 days at 6s blocks).
+var DefaultReputationRetentionPerBlock = math.LegacyOneDec()
+
 func DefaultParams() Params {
 	return Params{
 		AgentRegistrationFee:             commontypes.DYMCoin,
@@ -54,7 +61,17 @@ func DefaultParams() Params {
 		AgentLivenessWindowBlocks:        DefaultAgentLivenessWindowBlocks,
 		MaxTransferDeadlineHorizonBlocks: DefaultMaxTransferDeadlineHorizonBlocks,
 		MaxSettleBatchSize:               DefaultMaxSettleBatchSize,
+		ReputationRetentionPerBlock:      DefaultReputationRetentionPerBlock,
 	}
+}
+
+// WithDefaultRetention fills in a retention that is absent, as opposed to zero:
+// state and genesis files older than consensus version 7 do not carry it.
+func (p Params) WithDefaultRetention() Params {
+	if p.ReputationRetentionPerBlock.IsNil() {
+		p.ReputationRetentionPerBlock = DefaultReputationRetentionPerBlock
+	}
+	return p
 }
 
 func (p Params) Validate() error {
@@ -90,6 +107,9 @@ func (p Params) Validate() error {
 	}
 	if p.MaxSettleBatchSize == 0 {
 		return fmt.Errorf("max settle batch size must be positive")
+	}
+	if r := p.WithDefaultRetention().ReputationRetentionPerBlock; !r.IsPositive() || r.GT(math.LegacyOneDec()) {
+		return fmt.Errorf("reputation retention per block must be in (0, 1]: %s", r)
 	}
 	return nil
 }

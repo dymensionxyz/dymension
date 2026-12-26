@@ -125,9 +125,14 @@ func (k Keeper) AgentReputation(goCtx context.Context, req *types.QueryAgentRepu
 	if !found {
 		return &types.QueryAgentReputationResponse{}, nil
 	}
-	// average fits uint32: every score is <= MaxFeedbackScore, so the mean is too.
-	avg := uint32(rep.ScoreSum / rep.Count) //nolint:gosec
-	return &types.QueryAgentReputationResponse{Reputation: rep, AverageScore: avg}, nil
+	decayed, raw, weight, stale, _ := k.ReputationScore(ctx, req.AgentId)
+	return &types.QueryAgentReputationResponse{
+		Reputation:          rep,
+		AverageScore:        raw,
+		DecayedAverageScore: decayed,
+		RecencyWeight:       weight.String(),
+		RecencyStale:        stale,
+	}, nil
 }
 
 func (k Keeper) AgentFeedback(goCtx context.Context, req *types.QueryAgentFeedbackRequest) (*types.QueryAgentFeedbackResponse, error) {

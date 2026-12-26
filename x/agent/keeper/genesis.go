@@ -8,6 +8,7 @@ import (
 )
 
 func InitGenesis(ctx sdk.Context, k *Keeper, g types.GenesisState) {
+	g.Params = g.Params.WithDefaultRetention()
 	if err := k.SetParams(ctx, g.Params); err != nil {
 		panic(err)
 	}
@@ -33,16 +34,28 @@ func InitGenesis(ctx sdk.Context, k *Keeper, g types.GenesisState) {
 	}
 	// Reputation aggregates are rebuilt from the feedback set rather than
 	// imported, so they cannot drift from the records.
+	// Each is rebuilt as of its newest feedback, the height it is at on a live
+	// chain. Heights ahead of this chain are stored as the import height, so the
+	// weight added here is the one a later overwrite or revoke removes.
+	newest := make(map[string]int64)
+	for i := range g.Feedbacks {
+		f := &g.Feedbacks[i]
+		f.Height = min(f.Height, ctx.BlockHeight())
+		if h, ok := newest[f.AgentId]; !ok || f.Height > h {
+			newest[f.AgentId] = f.Height
+		}
+	}
 	for _, f := range g.Feedbacks {
 		if err := k.feedback.Set(ctx, collections.Join(f.AgentId, f.Client), f); err != nil {
 			panic(err)
 		}
 		rep, found := k.GetReputation(ctx, f.AgentId)
 		if !found {
-			rep = types.Reputation{AgentId: f.AgentId}
+			rep = newReputation(f.AgentId, newest[f.AgentId])
 		}
 		rep.Count++
 		rep.ScoreSum += uint64(f.Score)
+		addDecayed(&rep, f.Score, decayWeight(g.Params.ReputationRetentionPerBlock, f.Height, rep.LastDecayHeight))
 		if err := k.reputation.Set(ctx, f.AgentId, rep); err != nil {
 			panic(err)
 		}

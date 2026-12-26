@@ -39,6 +39,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Features
 
+* (agent) #2283 Add recency-weighted reputation: with `reputation_retention_per_block` below 1, feedback loses weight exponentially with block age, and the `AgentReputation` query returns `decayed_average_score`, `recency_weight` and `recency_stale` next to the unchanged lifetime `average_score` (disabled by default).
 * (agent) #2271 Add `MsgSettleAttestedTransferBatch` to settle a contiguous run of attested transfer vouchers in one all-or-nothing tx, capped by the new `max_settle_batch_size` param (default 32).
 * (eibc) #2267 Add reputation-weighted on-demand LP selection: with `reputation_weighting_enabled` set, LPs funded by the owner of a higher-reputation x/agent agent are more likely to be offered orders first, while `reputation_weight_floor` keeps every LP selectable (disabled by default).
 * (agent) #2257 Add a proof-of-liveness heartbeat: with `agent_liveness_window_blocks` set, agent-bound eIBC LPs and validation validators must have posted an attested action within the window (disabled by default).

@@ -32,6 +32,22 @@ message Reputation {
   uint64 count = 2;
   // score_sum is the sum of current scores.
   uint64 score_sum = 3;
+  // weighted_score_sum is the sum of current scores, each weighted by
+  // reputation_retention_per_block^age, as of last_decay_height. Stored with 36
+  // decimals: a new rating decays the older ones in place, and the digits below
+  // the 18 public ones keep their average intact if that rating is revoked.
+  string weighted_score_sum = 4 [
+    (gogoproto.customtype) = "github.com/osmosis-labs/osmosis/osmomath.BigDec",
+    (gogoproto.nullable) = false
+  ];
+  // weight_sum is the sum of those weights, as of last_decay_height, with 36
+  // decimals.
+  string weight_sum = 5 [
+    (gogoproto.customtype) = "github.com/osmosis-labs/osmosis/osmomath.BigDec",
+    (gogoproto.nullable) = false
+  ];
+  // last_decay_height is the height the weighted sums were last decayed to.
+  int64 last_decay_height = 6;
 }
 
 // EventSubmitFeedback is emitted when feedback is submitted or overwritten.
