@@ -169,6 +169,15 @@ message QueryAgentReputationResponse {
   Reputation reputation = 1 [ (gogoproto.nullable) = false ];
   // average_score is score_sum / count via integer division; 0 when count is 0.
   uint32 average_score = 2;
+  // decayed_average_score is the recency-weighted average at the query height,
+  // on the same 0..10000 scale; 0 when recency_stale.
+  uint32 decayed_average_score = 3;
+  // recency_weight is the decayed feedback count at the query height, as a
+  // decimal. Empty when the agent has no feedback.
+  string recency_weight = 4;
+  // recency_stale is true when all feedback has fully decayed; average_score
+  // still holds the lifetime mean.
+  bool recency_stale = 5;
 }
 
 message QueryAgentFeedbackRequest {

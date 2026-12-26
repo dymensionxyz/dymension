@@ -5,6 +5,7 @@ option go_package = "github.com/dymensionxyz/dymension/v3/x/agent/types";
 
 import "gogoproto/gogo.proto";
 import "google/protobuf/timestamp.proto";
+import "cosmos_proto/cosmos.proto";
 
 // Feedback is one client's current rating of an agent. At most one Feedback
 // exists per (agent_id, client); a resubmission overwrites it.
@@ -32,6 +33,21 @@ message Reputation {
   uint64 count = 2;
   // score_sum is the sum of current scores.
   uint64 score_sum = 3;
+  // weighted_score_sum is the sum of current scores, each weighted by
+  // reputation_retention_per_block^age, as of last_decay_height.
+  string weighted_score_sum = 4 [
+    (cosmos_proto.scalar) = "cosmos.Dec",
+    (gogoproto.customtype) = "cosmossdk.io/math.LegacyDec",
+    (gogoproto.nullable) = false
+  ];
+  // weight_sum is the sum of those weights, as of last_decay_height.
+  string weight_sum = 5 [
+    (cosmos_proto.scalar) = "cosmos.Dec",
+    (gogoproto.customtype) = "cosmossdk.io/math.LegacyDec",
+    (gogoproto.nullable) = false
+  ];
+  // last_decay_height is the height the weighted sums were last decayed to.
+  int64 last_decay_height = 6;
 }
 
 // EventSubmitFeedback is emitted when feedback is submitted or overwritten.

@@ -33,16 +33,18 @@ func InitGenesis(ctx sdk.Context, k *Keeper, g types.GenesisState) {
 	}
 	// Reputation aggregates are rebuilt from the feedback set rather than
 	// imported, so they cannot drift from the records.
+	h := ctx.BlockHeight()
 	for _, f := range g.Feedbacks {
 		if err := k.feedback.Set(ctx, collections.Join(f.AgentId, f.Client), f); err != nil {
 			panic(err)
 		}
 		rep, found := k.GetReputation(ctx, f.AgentId)
 		if !found {
-			rep = types.Reputation{AgentId: f.AgentId}
+			rep = newReputation(f.AgentId, h)
 		}
 		rep.Count++
 		rep.ScoreSum += uint64(f.Score)
+		addDecayed(&rep, f.Score, decayWeight(g.Params.ReputationRetentionPerBlock, f.Height, h))
 		if err := k.reputation.Set(ctx, f.AgentId, rep); err != nil {
 			panic(err)
 		}

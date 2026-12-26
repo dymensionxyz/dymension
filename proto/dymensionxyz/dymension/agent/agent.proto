@@ -43,6 +43,14 @@ message Params {
   // max_settle_batch_size bounds the vouchers settled by one
   // MsgSettleAttestedTransferBatch.
   uint64 max_settle_batch_size = 13;
+  // reputation_retention_per_block is the fraction of its weight a feedback
+  // keeps per block of age, in (0, 1]. One disables decay. For a half-life of H
+  // blocks use 0.5^(1/H), e.g. 0.999999306852819 for H = 1,000,000.
+  string reputation_retention_per_block = 14 [
+    (cosmos_proto.scalar) = "cosmos.Dec",
+    (gogoproto.customtype) = "cosmossdk.io/math.LegacyDec",
+    (gogoproto.nullable) = false
+  ];
 }
 
 // Agent is a registered agent whose actions are attested by a TEE. Its action

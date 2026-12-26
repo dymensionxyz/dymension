@@ -7,6 +7,7 @@ import (
 
 	"cosmossdk.io/collections"
 	errorsmod "cosmossdk.io/errors"
+	"cosmossdk.io/math"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/dymensionxyz/sdk-utils/utils/uevent"
 
@@ -56,14 +57,18 @@ func (k msgServer) SubmitFeedback(goCtx context.Context, msg *types.MsgSubmitFee
 
 	rep, found := k.GetReputation(ctx, msg.AgentId)
 	if !found {
-		rep = types.Reputation{AgentId: msg.AgentId}
+		rep = newReputation(msg.AgentId, ctx.BlockHeight())
 	}
+	h, retention := ctx.BlockHeight(), params.ReputationRetentionPerBlock
+	rollForward(&rep, h, retention)
 	if old, hadOld := k.GetFeedback(ctx, msg.AgentId, msg.Client); hadOld {
+		subDecayed(&rep, old, h, retention)
 		rep.ScoreSum = rep.ScoreSum - uint64(old.Score) + uint64(msg.Score)
 	} else {
 		rep.Count++
 		rep.ScoreSum += uint64(msg.Score)
 	}
+	addDecayed(&rep, msg.Score, math.LegacyOneDec())
 
 	fb := types.Feedback{
 		AgentId:     msg.AgentId,
@@ -72,7 +77,7 @@ func (k msgServer) SubmitFeedback(goCtx context.Context, msg *types.MsgSubmitFee
 		Tag1:        msg.Tag1,
 		Tag2:        msg.Tag2,
 		EvidenceSeq: msg.EvidenceSeq,
-		Height:      ctx.BlockHeight(),
+		Height:      h,
 		Time:        ctx.BlockTime(),
 	}
 	if err := k.SetFeedback(ctx, fb); err != nil {
@@ -100,17 +105,25 @@ func (k msgServer) RevokeFeedback(goCtx context.Context, msg *types.MsgRevokeFee
 		return nil, errorsmod.Wrap(err, "validate basic")
 	}
 
+	params, err := k.GetParams(ctx)
+	if err != nil {
+		return nil, errorsmod.Wrap(err, "get params")
+	}
+
 	old, found := k.GetFeedback(ctx, msg.AgentId, msg.Client)
 	if !found {
 		return nil, errorsmod.Wrapf(types.ErrFeedbackNotFound, "agent %s client %s", msg.AgentId, msg.Client)
 	}
 
 	// The aggregate exists whenever a feedback exists, so Get cannot miss and
-	// the subtractions cannot underflow.
+	// the lifetime subtractions cannot underflow.
 	rep, err := k.reputation.Get(ctx, msg.AgentId)
 	if err != nil {
 		return nil, errorsmod.Wrap(err, "get reputation")
 	}
+	h, retention := ctx.BlockHeight(), params.ReputationRetentionPerBlock
+	rollForward(&rep, h, retention)
+	subDecayed(&rep, old, h, retention)
 	rep.Count--
 	rep.ScoreSum -= uint64(old.Score)
 	if rep.Count == 0 {

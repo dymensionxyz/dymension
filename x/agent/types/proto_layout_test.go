@@ -74,6 +74,10 @@ func TestAgentProtoFieldCompatibility(t *testing.T) {
 				"varint,13,opt,name=max_settle_batch_size,json=maxSettleBatchSize,proto3",
 				reflect.TypeOf(uint64(0)),
 			},
+			"ReputationRetentionPerBlock": {
+				"bytes,14,opt,name=reputation_retention_per_block,json=reputationRetentionPerBlock,proto3,customtype=cosmossdk.io/math.LegacyDec",
+				reflect.TypeOf(math.LegacyDec{}),
+			},
 		}},
 		{types.ActionLogEntry{}, map[string]fieldContract{
 			"AgentId":     {"bytes,1,opt,name=agent_id,json=agentId,proto3", reflect.TypeOf("")},
@@ -133,6 +137,7 @@ func TestAgentProtoRoundTripCompatibility(t *testing.T) {
 			FeedbackTagMaxBytes:  56,
 			ValidationRequestFee: sdk.NewInt64Coin("adym", 78), ValidationTagMaxBytes: 32, ValidationUriMaxBytes: 512,
 			ValidationMaxResponsesPerRequest: 8, AgentLivenessWindowBlocks: 100, MaxTransferDeadlineHorizonBlocks: 7200, MaxSettleBatchSize: 32,
+			ReputationRetentionPerBlock: math.LegacyNewDecWithPrec(999, 3),
 		}, &types.Params{}},
 		{&types.ActionLogEntry{
 			AgentId: "agent-1", Seq: 7, Payload: []byte("payload"),
