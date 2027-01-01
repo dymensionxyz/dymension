@@ -27,6 +27,7 @@ import (
 	"github.com/dymensionxyz/gerr-cosmos/gerrc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dymensionxyz/dymension/v3/app/apptesting"
 	"github.com/dymensionxyz/dymension/v3/x/agent/keeper"
 	"github.com/dymensionxyz/dymension/v3/x/agent/types"
 	"github.com/dymensionxyz/dymension/v3/x/common/tee"
@@ -72,7 +73,7 @@ func setup(t *testing.T) (sdk.Context, *keeper.Keeper, *fakeVerifier) {
 	// fee burning is covered by the apptesting-based suite in registry_test.go.
 	k := keeper.NewKeeper(cdc, runtime.NewKVStoreService(key), v, nil, govAuthority)
 
-	ctx := sdk.NewContext(cms, cmtproto.Header{Height: 10}, false, log.NewNopLogger())
+	ctx := sdk.NewContext(cms, cmtproto.Header{Height: 10, ChainID: apptesting.TestChainID}, false, log.NewNopLogger())
 	require.NoError(t, k.SetParams(ctx, types.Params{MaxActionBytes: 1024, PolicyRotationDelayBlocks: rotationDelay}))
 	return ctx, k, v
 }
@@ -121,13 +122,13 @@ func submitter(t *testing.T) string {
 
 // validMsg builds a message whose token equals the nonce the handler will
 // derive, so the fake verifier accepts it.
-func validMsg(t *testing.T, agentID string, payload []byte, seq uint64) *types.MsgSubmitAttestedAction {
+func validMsg(t *testing.T, ctx sdk.Context, agentID string, payload []byte, seq uint64) *types.MsgSubmitAttestedAction {
 	t.Helper()
 	return &types.MsgSubmitAttestedAction{
 		Submitter: submitter(t),
 		AgentId:   agentID,
 		Payload:   payload,
-		Token:     types.ActionNonce(agentID, payload, seq),
+		Token:     types.ActionNonce(ctx.ChainID(), agentID, payload, seq),
 	}
 }
 
@@ -137,11 +138,11 @@ func TestSubmitAttestedAction_Valid(t *testing.T) {
 	ms := keeper.NewMsgServerImpl(*k)
 
 	payload := []byte("do the thing")
-	res, err := ms.SubmitAttestedAction(ctx, validMsg(t, "agent1", payload, 0))
+	res, err := ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "agent1", payload, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(0), res.Seq)
 	require.Equal(t, 1, v.calls)
-	require.Equal(t, types.ActionNonce("agent1", payload, 0), v.gotNonce)
+	require.Equal(t, types.ActionNonce(ctx.ChainID(), "agent1", payload, 0), v.gotNonce)
 
 	entry, found := k.GetActionLogEntry(ctx, "agent1", 0)
 	require.True(t, found)
@@ -152,7 +153,7 @@ func TestSubmitAttestedAction_Valid(t *testing.T) {
 	require.Equal(t, uint64(1), agent.ActionSeq)
 	require.Equal(t, int64(10), agent.LastActionHeight)
 
-	_, err = ms.SubmitAttestedAction(ctx.WithBlockHeight(25), validMsg(t, "agent1", payload, 1))
+	_, err = ms.SubmitAttestedAction(ctx.WithBlockHeight(25), validMsg(t, ctx.WithBlockHeight(25), "agent1", payload, 1))
 	require.NoError(t, err)
 	agent, _ = k.GetAgent(ctx, "agent1")
 	require.Equal(t, int64(25), agent.LastActionHeight)
@@ -165,7 +166,7 @@ func TestSubmitAttestedAction_TamperedPayload(t *testing.T) {
 
 	// Token minted for the original payload; the submitted payload differs, so
 	// the re-derived nonce won't match the token's nonce.
-	msg := validMsg(t, "agent1", []byte("original"), 0)
+	msg := validMsg(t, ctx, "agent1", []byte("original"), 0)
 	msg.Payload = []byte("tampered")
 
 	_, err := ms.SubmitAttestedAction(ctx, msg)
@@ -183,7 +184,7 @@ func TestSubmitAttestedAction_WrongSeq(t *testing.T) {
 	ms := keeper.NewMsgServerImpl(*k)
 
 	// Token minted for seq=5 but the agent is at seq=0.
-	msg := validMsg(t, "agent1", []byte("p"), 5)
+	msg := validMsg(t, ctx, "agent1", []byte("p"), 5)
 
 	_, err := ms.SubmitAttestedAction(ctx, msg)
 	require.Error(t, err)
@@ -198,7 +199,7 @@ func TestSubmitAttestedAction_ReplayAfterSuccess(t *testing.T) {
 	ms := keeper.NewMsgServerImpl(*k)
 
 	payload := []byte("once")
-	msg := validMsg(t, "agent1", payload, 0)
+	msg := validMsg(t, ctx, "agent1", payload, 0)
 
 	_, err := ms.SubmitAttestedAction(ctx, msg)
 	require.NoError(t, err)
@@ -212,13 +213,34 @@ func TestSubmitAttestedAction_ReplayAfterSuccess(t *testing.T) {
 	require.Equal(t, uint64(1), agent.ActionSeq)
 }
 
+// TestSubmitAttestedAction_ChainIDBound: a token minted under one chain-id
+// verifies only under that chain-id. Replayed on a chain with a different id
+// (testnet vs mainnet, or a fork that rotated its id) where the same agent
+// sits at the same seq, it is rejected and the seq does not advance.
+func TestSubmitAttestedAction_ChainIDBound(t *testing.T) {
+	ctx, k, _ := setup(t)
+	seedAgent(t, ctx, k, "agent1", true)
+	ms := keeper.NewMsgServerImpl(*k)
+
+	msg := validMsg(t, ctx, "agent1", []byte("p"), 0)
+	_, err := ms.SubmitAttestedAction(ctx.WithChainID("dymension_3405-1"), msg)
+	require.ErrorContains(t, err, "verify attestation")
+	agent, _ := k.GetAgent(ctx, "agent1")
+	require.Equal(t, uint64(0), agent.ActionSeq)
+
+	_, err = ms.SubmitAttestedAction(ctx, msg)
+	require.NoError(t, err)
+	agent, _ = k.GetAgent(ctx, "agent1")
+	require.Equal(t, uint64(1), agent.ActionSeq)
+}
+
 func TestSubmitAttestedAction_PayloadTooLarge(t *testing.T) {
 	ctx, k, _ := setup(t)
 	require.NoError(t, k.SetParams(ctx, types.Params{MaxActionBytes: 4}))
 	seedAgent(t, ctx, k, "agent1", true)
 	ms := keeper.NewMsgServerImpl(*k)
 
-	_, err := ms.SubmitAttestedAction(ctx, validMsg(t, "agent1", []byte("too long"), 0))
+	_, err := ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "agent1", []byte("too long"), 0))
 	require.Error(t, err)
 
 	agent, _ := k.GetAgent(ctx, "agent1")
@@ -230,7 +252,7 @@ func TestSubmitAttestedAction_InactiveAgent(t *testing.T) {
 	seedAgent(t, ctx, k, "agent1", false)
 	ms := keeper.NewMsgServerImpl(*k)
 
-	_, err := ms.SubmitAttestedAction(ctx, validMsg(t, "agent1", []byte("p"), 0))
+	_, err := ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "agent1", []byte("p"), 0))
 	require.Error(t, err)
 }
 
@@ -238,7 +260,7 @@ func TestSubmitAttestedAction_NonexistentAgent(t *testing.T) {
 	ctx, k, _ := setup(t)
 	ms := keeper.NewMsgServerImpl(*k)
 
-	_, err := ms.SubmitAttestedAction(ctx, validMsg(t, "ghost", []byte("p"), 0))
+	_, err := ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "ghost", []byte("p"), 0))
 	require.Error(t, err)
 }
 
@@ -342,7 +364,7 @@ func TestSubmitAttestedAction_PendingPolicyBeforeActivation(t *testing.T) {
 
 	// one block before activation: verification uses the old policy.
 	ctx = ctx.WithBlockHeight(res.ActivationHeight - 1)
-	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, "a1", []byte("p"), 0))
+	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "a1", []byte("p"), 0))
 	require.NoError(t, err)
 	require.Equal(t, oldPol, v.gotPolicy)
 
@@ -363,7 +385,7 @@ func TestSubmitAttestedAction_PendingPolicyAtActivation(t *testing.T) {
 
 	// at activation height: verification uses the new policy and it is persisted.
 	ctx = ctx.WithBlockHeight(res.ActivationHeight)
-	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, "a1", []byte("p"), 0))
+	_, err = ms.SubmitAttestedAction(ctx, validMsg(t, ctx, "a1", []byte("p"), 0))
 	require.NoError(t, err)
 	require.Equal(t, newPol, v.gotPolicy)
 

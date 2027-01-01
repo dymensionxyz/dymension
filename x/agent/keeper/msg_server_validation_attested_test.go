@@ -29,7 +29,7 @@ func setupAttestedValidation(t *testing.T) (sdk.Context, *keeper.Keeper, types.M
 	require.NoError(t, err)
 	msg := &types.MsgRespondValidationAttested{Responder: validatorOwner, RequestHash: hash, Response: 100, ResponseUri: "ipfs://verdict", ResponseHash: bytes.Repeat([]byte{2}, 32), Tag: "tee"}
 	payload := types.AttestedValidationBytes(msg.RequestHash, msg.Response, msg.ResponseHash, msg.ResponseUri, msg.Tag, "subject", 1)
-	msg.Token = types.ValidationNonce("validator", payload, 3)
+	msg.Token = types.ValidationNonce(ctx.ChainID(), "validator", payload, 3)
 	return ctx, k, ms, v, msg
 }
 
@@ -102,9 +102,9 @@ func TestAttestedValidationRejectsWithoutStateChange(t *testing.T) {
 			case "invalid token":
 				msg.Token = "bad"
 			case "action token":
-				msg.Token = types.ActionNonce("validator", payload, 3)
+				msg.Token = types.ActionNonce(ctx.ChainID(), "validator", payload, 3)
 			case "transfer token":
-				msg.Token = types.TransferNonce("validator", payload, 3)
+				msg.Token = types.TransferNonce(ctx.ChainID(), "validator", payload, 3)
 			case "wrong subject", "wrong evidence":
 				subject, evidenceSeq := "subject", uint64(1)
 				if name == "wrong subject" {
@@ -113,7 +113,7 @@ func TestAttestedValidationRejectsWithoutStateChange(t *testing.T) {
 					evidenceSeq = 0
 				}
 				wrongPayload := types.AttestedValidationBytes(msg.RequestHash, msg.Response, msg.ResponseHash, msg.ResponseUri, msg.Tag, subject, evidenceSeq)
-				msg.Token = types.ValidationNonce("validator", wrongPayload, 3)
+				msg.Token = types.ValidationNonce(ctx.ChainID(), "validator", wrongPayload, 3)
 			case "revoked validator", "revoked subject":
 				id := "validator"
 				if name == "revoked subject" {
@@ -168,6 +168,19 @@ func TestAttestedValidationRejectsWithoutStateChange(t *testing.T) {
 	}
 }
 
+// A verdict token minted for one chain is rejected on a chain with another id
+// without touching state, and still verifies under the chain-id it was minted for.
+func TestAttestedValidationChainIDBound(t *testing.T) {
+	ctx, k, ms, _, msg := setupAttestedValidation(t)
+	before := keeper.ExportGenesis(ctx, k)
+	_, err := ms.RespondValidationAttested(ctx.WithChainID("dymension_3405-1"), msg)
+	require.ErrorContains(t, err, "verify attestation")
+	require.Equal(t, before, keeper.ExportGenesis(ctx, k))
+
+	_, err = ms.RespondValidationAttested(ctx, msg)
+	require.NoError(t, err)
+}
+
 func TestAttestedValidationSharesCapWithPlainResponses(t *testing.T) {
 	ctx, k, ms, _, msg := setupAttestedValidation(t)
 	p, err := k.GetParams(ctx)
@@ -212,7 +225,7 @@ func TestAttestedValidationPromotesPolicyAndAcceptsExactPayloadLimit(t *testing.
 	p.ValidationMaxResponsesPerRequest = 0
 	require.NoError(t, k.SetParams(ctx, p))
 	for seq := uint64(3); seq < 5; seq++ {
-		msg.Token = types.ValidationNonce("validator", payload, seq)
+		msg.Token = types.ValidationNonce(ctx.ChainID(), "validator", payload, seq)
 		_, err = ms.RespondValidationAttested(ctx, msg)
 		require.NoError(t, err)
 	}
@@ -233,10 +246,10 @@ func TestAttestedValidationRejectsStaleValidator(t *testing.T) {
 	require.ErrorIs(t, err, types.ErrValidatorInactive)
 
 	heartbeat := []byte("heartbeat")
-	_, err = ms.SubmitAttestedAction(stale, &types.MsgSubmitAttestedAction{Submitter: owner(t), AgentId: "validator", Payload: heartbeat, Token: types.ActionNonce("validator", heartbeat, 3)})
+	_, err = ms.SubmitAttestedAction(stale, &types.MsgSubmitAttestedAction{Submitter: owner(t), AgentId: "validator", Payload: heartbeat, Token: types.ActionNonce(ctx.ChainID(), "validator", heartbeat, 3)})
 	require.NoError(t, err)
 	payload := types.AttestedValidationBytes(msg.RequestHash, msg.Response, msg.ResponseHash, msg.ResponseUri, msg.Tag, "subject", 1)
-	msg.Token = types.ValidationNonce("validator", payload, 4)
+	msg.Token = types.ValidationNonce(ctx.ChainID(), "validator", payload, 4)
 	_, err = ms.RespondValidationAttested(stale, msg)
 	require.NoError(t, err)
 }

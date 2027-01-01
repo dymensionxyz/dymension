@@ -150,7 +150,7 @@ func (k msgServer) respondValidation(ctx sdk.Context, msg *types.MsgRespondValid
 			return nil, gerrc.ErrInvalidArgument.Wrapf("validation payload exceeds max action bytes: got %d, max %d", len(payload), p.MaxActionBytes)
 		}
 		actionSeq = validator.ActionSeq
-		nonce := types.ValidationNonce(validator.Id, payload, actionSeq)
+		nonce := types.ValidationNonce(ctx.ChainID(), validator.Id, payload, actionSeq)
 		if err := k.verifier.Verify(ctx, validator.Policy, nonce, token); err != nil {
 			return nil, errorsmod.Wrap(err, "verify attestation")
 		}
